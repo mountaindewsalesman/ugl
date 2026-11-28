@@ -159,6 +159,27 @@ def min_confidence(sentences, device):
     return out
 
 
+def story_openings(corpus):
+    """The first sentence of every document the corpus builds read (each build's
+    run.json names its files), whitespace-normalized.  A passage that begins with
+    one starts at the beginning of its story: neither model is asked to guess who
+    or what an opening "She ..." is about (UGL has to name her, English need not)."""
+    from build_corpus import document_units
+    from ugl.parser.tokenize import split_sentences
+    files = []
+    for name in sorted(os.listdir(corpus)):
+        run = os.path.join(corpus, name, "run.json")
+        if os.path.exists(run):
+            with open(run, encoding="utf-8") as f:
+                files += json.load(f)["files"]
+    out = set()
+    for _, _, paras in document_units(files):
+        first = split_sentences(paras[0])
+        if first:
+            out.add(" ".join(first[0].split()))
+    return out
+
+
 def table(rows, key, label, buckets=None):
     """Mean gap (UGL - English bits per word, word-weighted) per value of key."""
     g = defaultdict(lambda: [0.0, 0.0, 0.0, 0])
@@ -188,6 +209,9 @@ def main():
     a = ap.parse_args()
     test = [p for p in passages(a.corpus) if split_of(p) == "test"]
     log(f"{len(test):,} test passages")
+    openings = story_openings(a.corpus)
+    story = [p.get("paragraph", [0])[0] == 0 and " ".join(p["english"][0].split()) in openings for p in test]
+    log(f"{len(openings):,} document openings; {sum(story):,} test passages start at one")
     ucfg = torch.load(os.path.join(a.lm, "ugl", "model.pt"), map_location="cpu")["cfg"]
     utok = UGLTokens(refs=ucfg.get("refs", False))     # as the model was trained
     with open(os.path.join(a.lm, "ugl", "vocab.json")) as f:
@@ -209,7 +233,7 @@ def main():
     useqs, ubits = sides["ugl"]
     eseqs, ebits = sides["english"]
     skipped = 0
-    for p, us, ub, es, eb in zip(test, useqs, ubits, eseqs, ebits):
+    for p, st, us, ub, es, eb in zip(test, story, useqs, ubits, eseqs, ebits):
         su, se = per_sentence(us, ub), per_sentence(es, eb)
         if len(us) > len(ub) or len(es) > len(eb) or len(su) != len(p["english"]) or len(se) != len(su):
             skipped += 1                      # longer than the window: not every sentence was scored
@@ -217,7 +241,7 @@ def main():
         for t, b in zip(us, ub):
             by_kind[kinds.get(t, "unknown id")] += float(b)
         for k, (s, u_line) in enumerate(zip(p["english"], p["ugl"])):
-            rows.append({"english": s, "ugl_text": u_line, "source": p.get("source", "?"), "first": k == 0,
+            rows.append({"english": s, "ugl_text": u_line, "source": p.get("source", "?"), "first": k == 0, "story": st,
                          "words": max(1, len(s.split())), "ugl": su[k], "english_bits": se[k]})
     for r in rows:
         r["english_text"] = r.pop("english")
@@ -245,6 +269,18 @@ def main():
     report["literal"] = table(rows, lambda r: r["literal"], "has a literal (name/number)")
     report["quote"] = table(rows, lambda r: r["quote"], "dialogue (has quotes)")
     report["first"] = table(rows, lambda r: r["first"], "first sentence of passage")
+    # the fair test: passages that start where their story starts, so every
+    # referent was introduced inside the passage
+    report["story_start"] = table(rows, lambda r: r["story"], "passage starts its story")
+    fair = [r for r in rows if r["story"]]
+    if fair:
+        w = sum(r["words"] for r in fair)
+        fu, fe = sum(r["ugl"] for r in fair) / w, sum(r["english"] for r in fair) / w
+        print(f"\nstory-start passages only: UGL {fu:.3f}, English {fe:.3f} bits per English word; "
+              f"gap {fu - fe:+.3f} ({(fu - fe) / fe:+.1%})")
+        report["story_start_overall"] = {"sentences": len(fair), "words": w, "ugl": fu, "english": fe}
+        report["story_start_pronouns"] = table(fair, lambda r: min(r["pronouns"], 3),
+                                               "story-start passages: pronouns (3 = 3+)")
     if not a.no_parse:
         conf = min_confidence([r["english_text"] for r in rows], a.device)
         cb = ["<0.7", "0.7-0.8", "0.8-0.9", "0.9-0.95", "0.95-0.99", ">=0.99"]
