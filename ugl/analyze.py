@@ -246,6 +246,20 @@ def restructure(toks):
     headline(toks)
     wh_clauses(toks)
     not_only(toks)
+    intensive_reflexives(toks)
+
+
+REFLEXIVES = {"myself", "yourself", "himself", "herself", "itself", "ourselves", "yourselves", "themselves"}
+
+
+def intensive_reflexives(toks):
+    """'The war itself had ended', 'He himself built it', 'He said so himself':
+    a reflexive with no preposition that is not an object only stresses who is
+    meant; it is no owner ("the war's war") and no relation ("of the president").
+    It is left out (as discourse, like "well")."""
+    for t in toks:
+        if t.lower in REFLEXIVES and t.deprel in ("nmod", "appos", "obl", "obl:npmod", "advmod") and not t.dep("case"):
+            t.deprel = "discourse"
 
 
 def not_only(toks):

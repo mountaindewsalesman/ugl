@@ -32,8 +32,12 @@ from ugl.corpus import documents, raw_files  # noqa: E402
 
 OUT = os.path.join(ROOT, "ugl", "dictionary", "wordfreq.json.gz")
 MIN_USES = 8
-PREPS = set("of in with for on from by about without into through under over between among "
-            "during after before against within across".split())
+# prepositions with few bare-noun idioms: "in town", "in crisis", "in reality",
+# "on time", "at school", "by car" make countable nouns look bare (the decoder
+# then said "visiting little farm town"); with "of with without for about from
+# into through" the UD gold score is the same (71.8% vs 72.5% at 0.5) and the
+# idioms are out
+PREPS = set("of with without for about from into through".split())
 CLOSERS = set("and or of in on at to for with by from is are was were has have had that which "
               "as than but because when while if".split()) | set(".,;:!?)")
 TOKEN = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*|[.,;:!?)]")

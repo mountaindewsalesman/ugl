@@ -770,6 +770,12 @@ def test_clause_fidelity():
     assert not fails, "\n".join(fails)
 
 
+def test_intensive_reflexive_is_left_out():
+    # "the war itself": emphasis, not an owner ("the war's war")
+    u = U.encode("The war itself had ended.")[0]
+    assert "y" not in "".join(t[-1] for t in u.split()), u
+
+
 def test_verb_concept_nouns_are_said_as_their_noun():
     # the noun "use" is the verb concept use (nv100): said "use", not "using"
     e = U.decode("\n".join(U.encode("They made little use of the fort.")))
