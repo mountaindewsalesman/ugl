@@ -435,6 +435,11 @@ class Analyzer:
             passive = True                       # "flows if heated": the subject is what gets heated
         if patient is not None and v.xpos == "VBN" and not v.dep("aux", "nsubj", "expl", "csubj", "obj"):
             passive = True                       # "a boy named Tom", "particles released from rain"
+        if v.upos == "ADJ" and cop is None:
+            # "once you are finished" with "finished" read as an adjective but its
+            # subject and "are" labelled passive: an adjective has no passive, so
+            # it is "you are finished", not "someone is finished you"
+            passive = False
         ev.passive = passive
 
         # ---- predicate type
@@ -483,6 +488,8 @@ class Analyzer:
         -> the passive agent's token (its "by" phrase is the subject, not a relation)."""
         subj = v.dep1("nsubj", "csubj", "expl")
         psubj = v.dep1("nsubj:pass", "csubj:pass")
+        if subj is None and not passive and psubj is not None and psubj.deprel == "nsubj:pass":
+            subj = psubj                         # a passive label on a non-passive predicate (above)
         # the agent: "by X" where X is not a time ("by 14 February" is a deadline)
         agent = next((o for o in v.dep("obl", "obl:agent")
                       if any(c.lower == "by" for c in o.dep("case")) and not self.timeish(o)), None) if passive else None

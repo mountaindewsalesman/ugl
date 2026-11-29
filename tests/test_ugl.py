@@ -190,7 +190,7 @@ FAMILIES_2 = [
     # unit symbols are one word and a real unit
     ("Water boils at 100 °C.", lambda u, e: "°" not in u and "'C'" not in u),
     # reduced passive clauses: the subject is what undergoes the action
-    ("Polystyrene flows if heated.", lambda u, e: "someone heats" in e.lower()),
+    ("Polystyrene flows if heated.", lambda u, e: "polystyrene is heated" in e.lower()),
     # approximate numbers keep their adverb
     ("It costs about 100 dollars.", lambda u, e: "about" in e or "approximately" in e),
     # extraposed clause subjects are kept
@@ -343,7 +343,7 @@ FAMILIES_7 = [
     ("Non-toxic paint is safe.", lambda u, e: "?" not in u),
     ("Non-members cannot vote.", lambda u, e: "?" not in u and "member" in e.lower()),
     ("The anti-war protest grew.", lambda u, e: re.search(r"n\d+ij", u) and "anti-war protest" in e),
-    ("He takes anti-inflammatory drugs.", lambda u, e: re.search(r"a\d+i\b", u) and "anti-inflammatory" in e),
+    ("Tom takes anti-inflammatory drugs.", lambda u, e: re.search(r"a\d+i\b", u) and "anti-inflammatory" in e),
 ]
 
 
@@ -380,7 +380,7 @@ def test_adverb_before_main_verb():
     # between verb and object an adverb reads as part of the object: "bore frequently quotes"
     e = U.decode("\n".join(U.encode("His letters often bore quotes from Tukaram.")))
     assert re.search(r"often bore|frequently bore", e), e
-    e = U.decode("\n".join(U.encode("She will quickly finish the report.")))
+    e = U.decode("\n".join(U.encode("Mary will quickly finish the report.")))
     assert re.search(r"will quickly \w+ the report", e), e
     e = U.decode("\n".join(U.encode("He picked the box up.")))   # particles stay after the verb
     assert not re.search(r"\bup pick", e), e
@@ -415,6 +415,15 @@ def test_pronoun_gender_and_chains():
     body = " ".join(l.ugl for l in ls[1:])
     assert "n390ty" not in body and "'Ableton'y" not in body, body     # not the brother's / Ableton's laptop
     assert body.count("'Rina_Sawayama'") >= 3, body
+
+
+def test_it_can_mean_a_name_and_they_never_numbers():
+    # "it" may refer to a name not known to be a person (an organisation, a program)
+    ls = lines("Zorblax is a small company. It makes pumps.")
+    assert "'Zorblax' v" in ls[-1].ugl, ls[-1].ugl
+    # a pair of numbers is no group for "they" to mean
+    ls = lines("The couple married in 2001 and 2005. They live in Austin.")
+    assert "#2001" not in ls[-1].ugl and "#2005" not in ls[-1].ugl, ls[-1].ugl
 
 
 def test_nested_possessor_pronoun_resolves():
@@ -484,7 +493,7 @@ def test_relative_pronouns_for_people():
 
 
 def test_dates_without_year_take_on():
-    assert "On 11 March" in DEC.decode(r"#--03-11 v20 n4 v1424p n145s #2 \v20")
+    assert "on 11 March" in DEC.decode(r"#--03-11 v20 n4 v1424p n145s #2 \v20")
 
 
 def test_modifiers_after_a_group_belong_to_the_group():
@@ -708,7 +717,26 @@ ROUNDTRIP_FAMILIES = [
     "Queen Mary believed Jane.",
     "Superintendent Bob Kelly is here.",
     "President Lincoln spoke.",
+    # an agentless passive (someone <verb> X) is said back as a passive, so a
+    # "to" clause keeps its subject and a relative clause keeps its shape
+    "The tool is used to cut wood.",
+    "The species was thought to be extinct.",
+    "Cars made in Japan are reliable.",
+    # a "to" clause under a relation: "to meet with", not "for someone meets with"
+    "Tom travelled to Beijing to meet with the leader.",
+    # a purpose with its own subject is "so that X ...", not "for X to ..."
+    "Add salt so that the water boils faster.",
+    # and / or never head a clause: "help children <get healthy> and <stay healthy>"
+    "Doctors help children get healthy and stay healthy.",
 ]
+
+
+def test_decoder_passive():
+    # someone <verb> X is the encoding of an agentless passive, and said as one
+    assert DEC.decode(r"n4 v1424p n145s #2") == "2 men were kidnapped."
+    # never for verbs without a passive, or someone as the relative word
+    assert "has" in DEC.decode(r"n4 v2 n145s")
+    assert "someone who" in DEC.decode(r"n4 v3 n4t v1424p n145s \v3 v1p a99").lower()
 
 
 def test_roundtrip_families():

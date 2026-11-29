@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ugl  # noqa: E402
 from ugl.corpus import documents, paragraphs  # noqa: E402
 from ugl.parser.model import ParserModel  # noqa: E402
-from build_corpus import kind, BASE, DEFAULT_PATH  # noqa: E402
+from build_corpus import kind, BASE  # noqa: E402
 
 PARSER_KINDS = {"uncertain parse", "parsers disagree"}
 
@@ -46,17 +46,20 @@ def main():
     ap.add_argument("--n", type=int, default=400)
     ap.add_argument("--skip", type=int, default=0, help="sentences to skip first (a held-out slice)")
     ap.add_argument("--out", default=None)
-    ap.add_argument("--min-confidence", type=float, default=0.8)
-    ap.add_argument("--base", action="store_true", help="base parser + agreement (slow); default small parser only")
+    ap.add_argument("--min-confidence", type=float, default=0.9, help="as tools/build_corpus.py (default 0.9)")
+    ap.add_argument("--base", action="store_true", help="the larger corpus parser, as tools/build_corpus.py uses; default the shipped one")
+    ap.add_argument("--device", default=None, help="torch device for the transformer passes (e.g. cuda)")
     ap.add_argument("--cache", default=None,
                     help="pickle of parser scores by sentence, reused across runs (the parse of a "
                          "sentence does not change while the encoder and decoder are being fixed)")
     a = ap.parse_args()
+    if a.device:
+        from ugl.transformer import use_device
+        use_device(a.device)
     u = ugl.UGL()
     u.encoder.unsure = a.min_confidence
     if a.base:
         u.encoder.parser = ParserModel(BASE)
-        u.encoder.second_parser = ParserModel(DEFAULT_PATH)
     cache = {}
     if a.cache and os.path.exists(a.cache):
         with open(a.cache, "rb") as f:

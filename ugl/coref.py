@@ -157,9 +157,16 @@ def pick(p, role, sno, csubj, seen, topic=None):
         ok = lambda e: ((e.kind == "name" and e.animate is not False) or e.is_person) \
             and not e.plural and e.kind != "coord" and gender_of(e) in (None, g)
     elif w in NEUTER:
-        ok = lambda e: e.kind == "lex" and not e.is_person and not e.plural
+        # a thing, or a name not known to be a person ("ACPeds ... it speaks for
+        # the profession"): a person's name is known from the dictionary, or from
+        # a he / she that referred to it earlier
+        ok = lambda e: not e.plural and ((e.kind == "lex" and not e.is_person) or (
+            e.kind == "name" and e.animate is not True and e.gender is None))
     elif w in PLURAL or w in QUANTIFIER:
-        ok = lambda e: e.plural or e.kind == "coord"
+        # a group of things or people; not a number ("in 2011 the couple ... they"
+        # is not the years)
+        ok = lambda e: (e.plural and e.kind in ("lex", "name")) or (
+            e.kind == "coord" and all(m.kind not in ("num", "reserved") for m in e.members))
     else:
         return None
     cands = [s for s in recent if ok(s[0])]
@@ -184,10 +191,48 @@ def pick(p, role, sno, csubj, seen, topic=None):
                 and (ok(topic) or (w in NEUTER and topic.kind == "name" and topic.animate is not True)):
             return topic
         return None
-    # salience: latest sentence first, then what a pronoun already refers to
-    # (the entity the text is about), then subjects, then latest mention
-    best = max(cands, key=lambda s: (s[2], s[3], s[1] == "subj", seen.index(s)))
-    return best[0]
+    return most_salient(cands, recent, sno, role, g if w in PERSONAL else None)
+
+
+# Salience (Lappin & Leass 1994): every mention gives its entity points for its
+# role (sentence recency 100 + subject 80 / object 50 / oblique 40, + 80 for a
+# head noun not inside another phrase, + 50 for a non-adverbial argument), summed
+# over the entity's mentions, its pronouns included, and multiplied by DECAY for
+# each sentence back.  The pronoun takes the most salient entity that agrees
+# with it, +35 when the candidate had the pronoun's own role (parallelism).
+# Scored on GUM's hand coreference (tools/eval_coref.py, gold trees, train):
+#   old rule (latest sentence, then chain, then subject)   53.5% of pronouns right
+#   this, DECAY 0.5 (L&L's halving)                          56.3%
+#   this, DECAY 0.3                                          56.6%   <- used
+#   same noun said again merged into one entity              -0.6 (GUM often has
+#                                                            two "children" apart)
+WEIGHT = {"subj": 310, "obj": 280, "obl": 220, "poss": 150}
+PARALLEL = 35
+DECAY = 0.3
+# a he / she candidate whose gender is known (a gendered word, or an earlier
+# he / she): "Rina ... Her brother installed Ableton on her laptop" is Rina's
+# laptop, not the name that only may be a person (train 56.6 -> 57.6%, dev
+# 62.6 -> 63.2%; 50: 57.4 / 62.6, 200: 56.7 / 62.4)
+KNOWN_GENDER = 100
+
+
+def most_salient(cands, recent, sno, role, gender=None):
+    """cands, recent: (entity, role, sentence, by pronoun?) mentions in textual
+    order; a pronoun's mention carries its referent, so a chain adds up.
+    gender: a he / she pronoun's; a candidate known to have it (a gendered word,
+    or an earlier he / she) is surer than one that only may."""
+    score = {}
+    for s in recent:
+        score[id(s[0])] = score.get(id(s[0]), 0.0) + WEIGHT.get(s[1], WEIGHT["obl"]) * DECAY ** (sno - s[2])
+
+    def value(s):
+        bonus = PARALLEL if s[1] == role else 0
+        if gender is not None and gender_of(s[0]) == gender:
+            bonus += KNOWN_GENDER
+        return score[id(s[0])] + bonus
+    # ties: the later mention
+    best = max(enumerate(cands), key=lambda ic: (value(ic[1]), ic[0]))
+    return best[1][0]
 
 
 def split_antecedent(recent, role, csubj):

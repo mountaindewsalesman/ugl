@@ -29,6 +29,9 @@ except ImportError:  # pragma: no cover
 
 
 COORD_VERBS = {V["and"], V["or"]}          # these also coordinate noun phrases
+# verbs English has no passive of ("servers are had to handle X", "he was let go"
+# is an idiom): "someone has servers handle X" is said as it is
+NO_PASSIVE = {"have", "let"}
 
 
 class ParseError(Exception):
@@ -146,7 +149,13 @@ class Parser:
                 or (x.kind == "word" and x.cls == "v" and x.idx in COORD_VERBS))   # coordinated NP
 
     def is_verb(self, x):
-        return x is not None and ((x.kind == "word" and x.cls == "v") or (x.kind == "unk" and x.cls == "v"))
+        """Can x be the verb of a clause after its subject?  Not and / or / but /
+        if: those only join two clauses, in clause form (v4 A \\v4 B \\v4).  So
+        "help children v4 <get healthy> \\v4 <stay healthy> \\v4" is the object
+        "children" and a joined complement, not a clause "children and ..."."""
+        if x is None or x.cls != "v" or x.kind not in ("word", "unk"):
+            return False
+        return not (x.kind == "word" and VERB_KIND.get(x.idx) == "logic")
 
     def expect_close(self, i, vid, opener):
         if self.peek(i) != f"\\v{vid}":
@@ -706,8 +715,9 @@ class Decoder:
         return s
 
     # -------------------------------------------------- verbs
-    def verb_group(self, v, subj, question=False):
-        """Return (before_subject, after_subject) word lists."""
+    def verb_group(self, v, subj, question=False, passive=False):
+        """Return (before_subject, after_subject) word lists.  passive: the
+        verb's object is the subject ("the tool is used", "was being built")."""
         m = v.mods
         lemma = self.lemma(v) if not (v.kind == "word" and v.idx in RESERVED_VERBS) else RESERVED_VERBS[v.idx][0]
         sbase = subj.head.base if subj else ""
@@ -735,12 +745,17 @@ class Decoder:
             chain.append(("have", "have"))
         if "g" in m:
             chain.append(("be", "be"))
-        chain.append(("main", lemma))
+        if passive:
+            chain += [("be", "be"), ("participle", lemma)]
+        else:
+            chain.append(("main", lemma))
 
         words = []
         for i, (kind, w) in enumerate(chain):
             prev = chain[i - 1][0] if i else None
-            if i == 0 and kind != "modal":
+            if kind == "participle":
+                words.append(inflect(w, "VBN"))
+            elif i == 0 and kind != "modal":
                 words.append(self.finite(w, past, first_person, third_sg))
             elif kind == "modal":
                 words.append(w)
@@ -750,12 +765,12 @@ class Decoder:
                 words.append(inflect(w, "VBN") if w != "be" else "been")
             elif prev == "be":
                 words.append(inflect(w, "VBG"))
-        if "o" in m:
+        if "o" in m and not passive:
             words = [lemma]
             if neg:
                 words = ["do", "not"] + words
             return [], words
-        aux_first = len(chain) > 1 or lemma == "be"
+        aux_first = len(chain) > 1 or lemma == "be" or passive
         if neg or question:
             if not aux_first:
                 do = self.finite("do", past, first_person, third_sg)
@@ -824,11 +839,14 @@ class Decoder:
             if r == V["for"] and self.infinitival_body(c.a):
                 return f"{b} {self.infinitive(c.a, ctx)}"
             return f"{b} {prep} {self.gerund(c.a, ctx)}"
+        if r == V["for"] and self.core_of(c.a) is not None:
+            # a purpose with its own subject: "add salt so that the water boils",
+            # not "for the water to boil", which also reads as a phrase on the
+            # object ("salt for the water to boil"); "so that" is read back as for
+            return f"{b} so that {a}"
         subj = self.core_of(c.a)
         if subj is not None and self.infinitival_body(c.a):
             who = self.np(subj.subj, ctx, "obj")
-            if r == V["for"]:
-                return f"{b} for {who} {self.infinitive(c.a, ctx)}"
             return f"{b} {prep} {who} {self.gerund(c.a, ctx)}"
         return f"{b} {prep} {a}"
 
@@ -846,14 +864,55 @@ class Decoder:
             return False
         if isinstance(a, Logic) and a.rel.idx in COORD_VERBS:
             return self.same_subject(a.a, b) and self.same_subject(a.b, b)
-        ca = a if isinstance(a, Core) else None
-        return ca is not None and ca.subj.head.base == cb.subj.head.base
+        # a's own subject against b's subject as said: the encoder gives a "to ..."
+        # clause the subject of the clause it hangs on as English says it, so in
+        # "the tool is used to cut wood" the tool cuts
+        ca = self.relation_core(a)
+        return ca is not None and ca.subj.head.base == self.surface_subj(cb).head.base
+
+    def relation_core(self, x):
+        """The core clause under relation wrappers that can go along with a "to"
+        clause ("to meet with the leader", "to live in Paris"); None for anything
+        else (a quantifier, a joined clause, a when / where adverb)."""
+        while isinstance(x, Wrap) and VERB_KIND.get(x.rel.idx) != "quant" \
+                and (x.land.head.base, "".join(m for m in x.land.head.mods if m in "qde")) not in ADVERBIAL:
+            x = x.body
+        return x if isinstance(x, Core) else None
+
+    @staticmethod
+    def bare_someone(np):
+        return np is not None and np.head.raw == "n4" and not (
+            np.adjs or np.comps or np.nums or np.rels or np.members or np.poss is not None)
+
+    def passive(self, c, ctx=None):
+        """Is clause c said in the passive?  The encoder writes an English passive
+        with no agent as "someone <verb> X" ("the tool is used" -> someone uses the
+        tool), so a clause whose subject is a bare someone is said back that way:
+        "questions that are designed to test memory", not "questions that someone
+        designs for the questions to test memory".  Only a verb with an object;
+        never when someone is the relative word itself ("someone who designs X")
+        or the object is a question word ("what is used" stays a question)."""
+        if not isinstance(c, Core) or c.obj is None or not self.bare_someone(c.subj):
+            return False
+        v = c.verb
+        if v.cls != "v" or v.kind not in ("word", "unk") or (v.kind == "word" and v.idx in RESERVED_VERBS):
+            return False
+        if "o" in v.mods or (ctx is not None and self.matches(c.subj, ctx.gap)):
+            return False
+        if self.lemma(v) in NO_PASSIVE:
+            return False
+        return not (c.obj.head.base in ("n3", "n4") and "q" in c.obj.head.mods)
+
+    def surface_subj(self, c):
+        """The clause's subject as said: its object when said in the passive."""
+        return c.obj if self.passive(c) else c.subj
 
     def infinitival_body(self, a):
         """Can a be said without tense ("to set up X and inspire Y")?"""
         if isinstance(a, Logic) and a.rel.idx in COORD_VERBS:
             return self.infinitival_body(a.a) and self.infinitival_body(a.b)
-        return isinstance(a, Core) and not a.verb.mods.replace("x", "")
+        core = self.relation_core(a)
+        return core is not None and not core.verb.mods.replace("x", "")
 
     def gerund(self, a, ctx):
         if isinstance(a, Logic) and a.rel.idx in COORD_VERBS:
@@ -896,9 +955,12 @@ class Decoder:
             # "taller than his brother", "play differently than girls": the
             # comparison relation after a comparison is said "than", at the end
             return f"{body} than {self.np(c.land, ctx, 'obj')}".strip()
-        obj_gap = isinstance(core, Core) and self.matches(core.obj, ctx.gap)
-        subj_gap = isinstance(core, Core) and self.matches(core.subj, ctx.gap)
-        after = isinstance(core, Core) and ((core.obj is not None and not obj_gap) or core.comps)
+        passive = isinstance(core, Core) and self.passive(core, ctx)
+        obj_gap = isinstance(core, Core) and not passive and self.matches(core.obj, ctx.gap)
+        subj_gap = isinstance(core, Core) and self.matches(core.obj if passive else core.subj, ctx.gap)
+        # anything said after the verb a final phrase could attach to: the object
+        # (not in a passive, where it is the subject), or a complement clause
+        after = isinstance(core, Core) and ((core.obj is not None and not obj_gap and not passive) or core.comps)
         if after and not question:
             # "Simon read his book on the bank": a final phrase could attach to the
             # object, or to the last verb of a complement clause ("announced that X
@@ -974,20 +1036,22 @@ class Decoder:
         q = question or "q" in v.mods
         if "q" in v.mods:
             self._q = True
-        subj_gap = self.matches(c.subj, ctx.gap)
-        obj_gap = self.matches(c.obj, ctx.gap)
-        obj_wh = c.obj is not None and c.obj.head.base in ("n3", "n4") and "q" in c.obj.head.mods
+        passive = self.passive(c, ctx)
+        subject = c.obj if passive else c.subj
+        subj_gap = self.matches(subject, ctx.gap)
+        obj_gap = not passive and self.matches(c.obj, ctx.gap)
+        obj_wh = not passive and c.obj is not None and c.obj.head.base in ("n3", "n4") and "q" in c.obj.head.mods
         if obj_wh:
             q = True
             self._q = True
-        before, after = self.verb_group(v, c.subj, question=q and not subj_gap)
-        subj = "" if "o" in v.mods and c.subj.head.base == "n2" else self.np(c.subj, ctx, "subj")
+        before, after = self.verb_group(v, subject, question=q and not subj_gap, passive=passive)
+        subj = "" if "o" in v.mods and subject.head.base == "n2" else self.np(subject, ctx, "subj")
         if subj_gap:
             subj = ctx.gap_word
         copula = v.kind == "word" and v.idx == V["be"]
         advs = [self.mod_text(a, adverb=not copula) for a in c.advs]
         obj = ""
-        if c.obj is not None and not obj_gap and not obj_wh:
+        if c.obj is not None and not obj_gap and not obj_wh and not passive:
             obj = self.np(c.obj, ctx, "obj")
         comps = [self.complement(x, c, ctx) for x in c.comps]
         late = advs
