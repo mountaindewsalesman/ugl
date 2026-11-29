@@ -1249,6 +1249,15 @@ class Analyzer:
                     e.det = e.det or "t"               # "his book" is a definite book
                 elif w in ("another", "other"):
                     e.attrs.append(Attr("other", "adj", "", c.i))
+            elif d == "amod" and c.lower in ("many", "few", "most") and not e.quant and not c.dep("advmod", "conj") \
+                    and not any(x.lower in ("a", "an", "the") for x in t.dep("det")):
+                # "many things" is "many of the things" without "of": the quantifier,
+                # whatever the tag ("a few" = some, and "the few" a known group, stay)
+                e.quant = QUANT[c.lower]
+            elif d == "amod" and c.lower == "few" and any(x.lower == "a" for x in t.dep("det")):
+                # "a few people came" = several came; "few came" = not many (the
+                # opposite): "a few" is said as "several", not as "few" without its "a"
+                e.attrs.append(Attr("several", "adj", "", c.i))
             elif d == "amod":
                 if self.participle_only(c):
                     e.restrictors.append(self.participle(c, e))

@@ -573,7 +573,9 @@ def test_date_heading_is_the_time_of_its_sentence():
     for en in ("April 29, 1991 - A cyclone in Bangladesh kills many people.",
                "August 17 1960: Gabon becomes independent."):
         ls = U.encode(en)
-        assert len(ls) == 1 and ls[0].startswith("#") and " v20 " in ls[0], ls
+        # one line, the date as the time of the clause (under a quantifier, if any:
+        # "kills many people" is many people: a cyclone kills them, in 1991)
+        assert len(ls) == 1 and re.search(r"(^|v\d+ )#[\d-]+ v20 ", ls[0]), ls
 
 
 def test_names_with_of_stay_one_name():
@@ -768,6 +770,17 @@ def test_clause_fidelity():
         if want not in e.lower() or "\n".join(U.encode(e)) != u:
             fails.append(f"{en!r} -> {u!r} -> {e!r}")
     assert not fails, "\n".join(fails)
+
+
+def test_people_and_quantifiers():
+    # the reserved person noun keeps its plural and determiner
+    assert U.decode("\n".join(U.encode("The people starved."))) == "The people starved."
+    assert "those people who" in DEC.decode(r"n4se v3 n4se v1430p n451st \v3 v510p").lower()
+    # "many things" = "many of the things" without "of": one quantifier
+    assert "v11" in U.encode("Many things changed.")[0]
+    assert "many of the things" in DEC.decode(r"n3st v11 n3st v405p \v11").lower()
+    # "a few" (some) is not "few" (not many)
+    assert "few" not in U.decode("\n".join(U.encode("A few people came."))).lower()
 
 
 def test_intensive_reflexive_is_left_out():

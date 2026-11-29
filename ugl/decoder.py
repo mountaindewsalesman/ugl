@@ -374,7 +374,9 @@ SPECIAL = {  # reserved noun + modifier -> word
     ("n6", "q"): "when", ("n6", "d"): "now", ("n6", "e"): "then",
     ("n7", "q"): "how", ("n8", "q"): "why", ("n9", "q"): "how much",
     ("n3", "t"): "the thing", ("n3", "ts"): "the things",
-    ("n4", "t"): "the person", ("n5", "t"): "the place", ("n6", "t"): "the time",
+    ("n4", "t"): "the person", ("n4", "ts"): "the people", ("n4", "d"): "this person",
+    ("n4", "e"): "that person", ("n4", "ds"): "these people", ("n4", "es"): "those people",
+    ("n5", "t"): "the place", ("n6", "t"): "the time",
     ("n7", "t"): "the way", ("n8", "t"): "the reason", ("n9", "t"): "the amount",
 }
 ADVERBIAL = {("n5", "q"), ("n5", "d"), ("n5", "e"), ("n6", "q"), ("n6", "d"), ("n6", "e"),
@@ -619,7 +621,8 @@ class Decoder:
             return s + "'s" if case == "poss" else s
         if h.kind == "word" and h.cls == "n" and h.idx in RESERVED_NOUNS:
             key = pron_key(h.base, h.mods)
-            if key in PRON and not ("x" in h.mods or "q" in h.mods) and not np.rels and not np.adjs:
+            if key in PRON and not ("x" in h.mods or "q" in h.mods) and not np.rels and not np.adjs \
+                    and h.base not in ctx.quant:              # "many of the things", not "they"
                 p = PRON[key]
                 return p[0] if case == "subj" else p[1] if case == "obj" else p[2]
             # table keys spell the letters in a fixed order (determiner, then s)
@@ -627,7 +630,10 @@ class Decoder:
             word = SPECIAL.get((h.base, m)) or SPECIAL.get((h.base, m.replace("s", ""))) or RESERVED_NOUNS[h.idx]
             rq = ctx.quant.pop(h.base, None) if h.base in ctx.quant else None
             if rq:                                  # "many things", "all things"
-                word = ("all" if rq == "every" else rq) + " " + SPECIAL.get((h.base, "s"), word)
+                q_word = "all" if rq == "every" else rq
+                # "many of the things", "all the people": the determiner stays
+                of_the = ("the " if q_word == "all" else "of the ") if "t" in h.mods else ""
+                word = f"{q_word} {of_the}{SPECIAL.get((h.base, 's'), word)}"
             r0 = np.rels[0] if len(np.rels) == 1 else None
             if h.raw == "n3t" and case != "poss" and not rq and isinstance(r0, Core) \
                     and (self.matches(r0.subj, "n3") or self.matches(r0.obj, "n3")) \
