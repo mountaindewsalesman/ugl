@@ -1287,6 +1287,7 @@ class Analyzer:
                 # "many things" is "many of the things" without "of": the quantifier,
                 # whatever the tag ("a few" = some, and "the few" a known group, stay)
                 e.quant = QUANT[c.lower]
+                e.parts.append(c.i)                  # said (the coverage check counts it)
             elif d == "amod" and c.lower == "few" and any(x.lower == "a" for x in t.dep("det")):
                 # "a few people came" = several came; "few came" = not many (the
                 # opposite): "a few" is said as "several", not as "few" without its "a"

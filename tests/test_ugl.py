@@ -787,8 +787,10 @@ def test_people_and_quantifiers():
     # the reserved person noun keeps its plural and determiner
     assert U.decode("\n".join(U.encode("The people starved."))) == "The people starved."
     assert "those people who" in DEC.decode(r"n4se v3 n4se v1430p n451st \v3 v510p").lower()
-    # "many things" = "many of the things" without "of": one quantifier
+    # "many things" = "many of the things" without "of": one quantifier, and
+    # the word counts as said (it was flagged as dropped)
     assert "v11" in U.encode("Many things changed.")[0]
+    assert not lines("Many things changed.")[0].issues
     assert "many of the things" in DEC.decode(r"n3st v11 n3st v405p \v11").lower()
     # inside "people who ...", a generic someone (n4) is not the gap (n4s)
     e = DEC.decode(r"n1490 v133p n4s v3 n4s v104p n4 v284p n3609 \v104 \v3")
