@@ -468,6 +468,7 @@ class Ctx:
         self.quant = {}      # base -> quant word (unused yet)
         self.gap = None      # base of relative-clause head
         self.gap_word = "that"
+        self.gap_mods = None   # the head's modifier letters (matches)
         self.indirect = False  # the next clause is an indirect question ("whether X", "where X is")
         self.located = False   # the next clause's place / time is a wh word: "where the key is", no "there is"
 
@@ -581,8 +582,16 @@ class Decoder:
         h = np.head
         return h.kind == "name" or h.base in RESERVED_NOUN_BASES or self.lex.is_proper(h.raw)
 
-    def matches(self, np, base):
-        return base is not None and np is not None and np.head.base == base
+    def matches(self, np, base, mods=None):
+        """Is np a mention of base (the re-mention that is a relative clause's gap)?
+        mods: the head's modifier letters.  For the general thing / person nouns a
+        re-mention has all of them: in "people (n4s) who said that someone (n4)
+        married Anne" someone is not the people."""
+        if base is None or np is None or np.head.base != base:
+            return False
+        if mods is None or base not in ("n3", "n4"):
+            return True
+        return set(m for m in mods if m in "sde") <= set(np.head.mods)
 
     def np(self, np, ctx, case="subj"):
         h = np.head
@@ -614,7 +623,7 @@ class Decoder:
                 s += " of " + self.np(np.poss, ctx, "obj")
             for r in np.rels:                            # "a writer and activist who served"
                 sub = Ctx()
-                sub.gap = h.base
+                sub.gap, sub.gap_mods = h.base, h.mods
                 person = all(m.head.kind == "name" or self.lex.is_person_token(m.head.raw) for m in np.members)
                 sub.gap_word = "who" if person else "that"
                 s += " " + self.clause(r, sub)
@@ -641,7 +650,7 @@ class Decoder:
                 # a free relative: "what I want", "what happened" ("the thing that I
                 # want" reads back as the noun "thing"); how the encoder reads it too
                 sub = Ctx()
-                sub.gap, sub.gap_word = "n3", "what"
+                sub.gap, sub.gap_mods, sub.gap_word = "n3", h.mods, "what"
                 return self.clause(r0, sub)
             nums = [self.count_text(n) for n in np.nums]
             mods = [self.mod_text(a) for a in np.adjs] + [self.mod_text(c) for c in np.comps]
@@ -654,7 +663,7 @@ class Decoder:
                 words = nums + mods + [word]
             for r in np.rels:                       # "someone who can help"
                 sub = Ctx()
-                sub.gap = h.base
+                sub.gap, sub.gap_mods = h.base, h.mods
                 sub.gap_word = "who" if h.base == "n4" else "that"
                 words.append(self.np_clause(r, h.base, sub))
             s = " ".join(w for w in words if w)
@@ -736,7 +745,7 @@ class Decoder:
         words = [det] + lead + nums + pre + [noun, of_part]
         for r in np.rels:
             sub = Ctx()
-            sub.gap = h.base
+            sub.gap, sub.gap_mods = h.base, h.mods
             person = h.kind == "name" or self.lex.is_proper(h.raw) or (h.kind == "word" and self.lex.is_person_token(h.raw))
             sub.gap_word = "who" if person else "that"
             words.append(self.naming(r, h.base) or self.np_clause(r, h.base, sub))
@@ -826,7 +835,7 @@ class Decoder:
     # -------------------------------------------------- clauses
     def clause(self, c, ctx, question=False):
         if isinstance(c, Bare):
-            if self.matches(c.np, ctx.gap):
+            if self.matches(c.np, ctx.gap, ctx.gap_mods):
                 return ""
             many = "s" in c.np.head.mods or any(n.raw not in ("#1", "#one") for n in c.np.nums) \
                 or (c.np.head.kind == "num" and c.np.head.raw != "#1")
@@ -943,7 +952,7 @@ class Decoder:
         v = c.verb
         if v.cls != "v" or v.kind not in ("word", "unk") or (v.kind == "word" and v.idx in RESERVED_VERBS):
             return False
-        if "o" in v.mods or (ctx is not None and self.matches(c.subj, ctx.gap)):
+        if "o" in v.mods or (ctx is not None and self.matches(c.subj, ctx.gap, ctx.gap_mods)):
             return False
         if ctx is not None and c.subj.head.base in ctx.quant:
             return False                # "everyone wears belts": the quantifier is said on the subject
@@ -1059,7 +1068,7 @@ class Decoder:
         if r == V["with"] and c.land.head.base == "n7" and c.land.adjs and not c.land.head.mods:
             advs = " ".join(self.mod_text(a, adverb=True) for a in c.land.adjs)
             return f"{advs}, {self.clause(c.body, ctx, question)}"
-        if self.matches(c.land, ctx.gap):          # "the house in which I live"
+        if self.matches(c.land, ctx.gap, ctx.gap_mods):          # "the house in which I live"
             inner = self.clause(c.body, Ctx(), question)
             pron = "whom" if ctx.gap_word == "who" else "which"   # "a woman with whom he writes"
             return f"{self.preposition(c)} {pron} {inner}"
@@ -1073,8 +1082,8 @@ class Decoder:
             # comparison relation after a comparison is said "than", at the end
             return f"{body} than {self.np(c.land, ctx, 'obj')}".strip()
         passive = isinstance(core, Core) and self.passive(core, ctx)
-        obj_gap = isinstance(core, Core) and not passive and self.matches(core.obj, ctx.gap)
-        subj_gap = isinstance(core, Core) and self.matches(core.obj if passive else core.subj, ctx.gap)
+        obj_gap = isinstance(core, Core) and not passive and self.matches(core.obj, ctx.gap, ctx.gap_mods)
+        subj_gap = isinstance(core, Core) and self.matches(core.obj if passive else core.subj, ctx.gap, ctx.gap_mods)
         # anything said after the verb a final phrase could attach to: the object
         # (not in a passive, where it is the subject), or a complement clause
         after = isinstance(core, Core) and ((core.obj is not None and not obj_gap and not passive) or core.comps)
@@ -1163,9 +1172,9 @@ class Decoder:
         subject = self.surface_subj(c) if passive else c.subj
         # a clause as the subject is said after the verb, with "it" before it:
         # "it is possible that the pump failed", "it is necessary to clean the filter"
-        late_clause = None if self.matches(subject, ctx.gap) else self.extraposed(subject)
-        subj_gap = self.matches(subject, ctx.gap)
-        obj_gap = not passive and self.matches(c.obj, ctx.gap)
+        late_clause = None if self.matches(subject, ctx.gap, ctx.gap_mods) else self.extraposed(subject)
+        subj_gap = self.matches(subject, ctx.gap, ctx.gap_mods)
+        obj_gap = not passive and self.matches(c.obj, ctx.gap, ctx.gap_mods)
         obj_wh = not passive and c.obj is not None and c.obj.head.base in ("n3", "n4") and "q" in c.obj.head.mods
         if obj_wh and not indirect:
             q = True

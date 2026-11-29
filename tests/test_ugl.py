@@ -779,6 +779,9 @@ def test_people_and_quantifiers():
     # "many things" = "many of the things" without "of": one quantifier
     assert "v11" in U.encode("Many things changed.")[0]
     assert "many of the things" in DEC.decode(r"n3st v11 n3st v405p \v11").lower()
+    # inside "people who ...", a generic someone (n4) is not the gap (n4s)
+    e = DEC.decode(r"n1490 v133p n4s v3 n4s v104p n4 v284p n3609 \v104 \v3")
+    assert "people who said that" in e and "who married" not in e, e
     # "a few" (some) is not "few" (not many)
     assert "few" not in U.decode("\n".join(U.encode("A few people came."))).lower()
 
