@@ -56,6 +56,9 @@ def fit(m, sents):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--split", default="dev")
+    ap.add_argument("--file", default=None, help="a CoNLL-U file instead of EWT's --split")
+    ap.add_argument("--genres", nargs="*", default=None,
+                    help="GUM genres to keep (from sent_id GUM_<genre>_...), e.g. academic bio news textbook whow")
     ap.add_argument("--n", type=int, default=None)
     ap.add_argument("--model", default=None, help="parser file (default: the shipped one)")
     ap.add_argument("--agree-with", default=None, help="second parser for the disagreement filter")
@@ -67,7 +70,15 @@ def main():
         fit(m, list(read_conllu(os.path.join(ROOT, "data", "ud", f"en_ewt-ud-{a.split}.conllu")))[: a.n])
         m = load()
     other = ParserModel(a.agree_with) if a.agree_with else None
-    sents = list(read_conllu(os.path.join(ROOT, "data", "ud", f"en_ewt-ud-{a.split}.conllu")))[: a.n]
+    path = a.file or os.path.join(ROOT, "data", "ud", f"en_ewt-ud-{a.split}.conllu")
+    sents = list(read_conllu(path))
+    if a.genres:
+        # sent_id lines come one per sentence, in file order
+        with open(path, encoding="utf-8") as f:
+            ids = [l.split("=", 1)[1].strip() for l in f if l.startswith("# sent_id")]
+        assert len(ids) == len(sents), (len(ids), len(sents))
+        sents = [s for s, i in zip(sents, ids) if i.split("_")[1] in a.genres]
+    sents = sents[: a.n]
     words = []        # (conf, correct)
     per_sent = []     # list of (conf, correct) per sentence
     agree = []        # per sentence: do the two parsers give the same tree?

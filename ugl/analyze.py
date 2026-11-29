@@ -1076,6 +1076,10 @@ class Analyzer:
             elif d == "nmod:poss":
                 e.possessor = self.entity(c)
                 e.det = e.det or "t"                   # "the river's bank" is a definite bank
+            elif d == "nmod" and c.i < t.i and not c.dep("case") and c.upos in ("PROPN", "NOUN"):
+                # a title before a name: "Queen Mary", "Superintendent Bob Kelly" is
+                # the Mary who is queen, a modifier like a compound, not "Mary of Queen"
+                e.attrs += self.modifiers(c, ("PROPN", "NOUN"), self.compound_attrs)
             elif d in ("nmod", "nmod:tmod", "nmod:npmod"):
                 r = self.rel_from_case(c)
                 if r.rel == "of" and e.possessor is None:

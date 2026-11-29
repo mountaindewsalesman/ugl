@@ -704,6 +704,10 @@ ROUNDTRIP_FAMILIES = [
     "The remaining three domes will have space for a cafeteria, a stage, a gym, a computer lab and administrative offices.",
     "The period affected Alaska, British Columbia and California.",
     "We ate apples, pears or plums.",
+    # a title before a name modifies it ("Queen Mary"), it does not own it ("Mary of Queen")
+    "Queen Mary believed Jane.",
+    "Superintendent Bob Kelly is here.",
+    "President Lincoln spoke.",
 ]
 
 
