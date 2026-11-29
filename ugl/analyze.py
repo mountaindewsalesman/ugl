@@ -1129,6 +1129,16 @@ class Analyzer:
                        attrs=[Attr(word, "adj", "", t.i)])
             self.np_mods(t, e)
             return e
+        if t.upos == "NOUN" and not t.dep("compound") and (
+                t.lower in ("thing", "things") or t.lower in ("person", "persons")
+                or (t.lower == "people" and t.f("Number") != "Sing")):
+            # one concept, one token: "thing" and "person" / "people" are the reserved
+            # nouns n3 and n4 (the decoder says n3s "things", n4s "people"); "a people"
+            # (a nation) stays the dictionary's word
+            e = Entity("reserved", "n4" if t.lower in ("person", "persons", "people") else "n3", pos=t.i,
+                       plural=t.lower in ("things", "persons", "people"))
+            self.np_mods(t, e)
+            return e
         e = Entity("lex", t.lemma, pos=t.i)
         if t.xpos == "VBG" or t.upos == "VERB":
             e.cls = "nv"

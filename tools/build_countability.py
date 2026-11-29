@@ -39,14 +39,14 @@ CLOSERS = set("and or of in on at to for with by from is are was were has have h
 TOKEN = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*|[.,;:!?)]")
 
 
-def count(texts):
+def count(texts, preps=PREPS):
     bare, art = collections.Counter(), collections.Counter()
     for text in texts:
         toks = TOKEN.findall(text)
         low = [t.lower() for t in toks]
         n = len(toks)
         for i in range(n - 2):
-            if low[i] not in PREPS:
+            if low[i] not in preps:
                 continue
             j = i + 1
             had_article = low[j] in ("a", "an")
@@ -66,16 +66,22 @@ def count(texts):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("paths", nargs="+")
+    ap.add_argument("--preps", default=None, help="space-separated prepositions of the frame (default PREPS)")
+    ap.add_argument("--json", default=None, help="write the shares to this JSON file instead (experiments)")
     a = ap.parse_args()
     files = []
     for p in a.paths:
         files += raw_files(p) if os.path.isdir(p) else [p]
-    bare, art = count(text for _, text in documents(files))
+    bare, art = count((text for _, text in documents(files)), set(a.preps.split()) if a.preps else PREPS)
     share = {}
     for w in set(bare) | set(art):
         n = bare[w] + art[w]
         if n >= MIN_USES:
             share[w] = round(bare[w] / n, 3)
+    if a.json:
+        with open(a.json, "w", encoding="utf-8") as f:
+            json.dump(share, f)
+        return
     with gzip.open(OUT, "rt", encoding="utf-8") as f:
         data = json.load(f)
     data["bare_share"] = share

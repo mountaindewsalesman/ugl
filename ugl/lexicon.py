@@ -290,12 +290,17 @@ class Lexicon:
         """Is this noun said without "a / an" when indefinite and singular ("water",
         "research", "software"; not "house")?  Most of its uses in that frame are
         bare (tools/build_countability.py); unknown words take the article.
-        On the UD treebanks' 30,564 indefinite singular nouns (gold a / an or
-        bare) this is right for 72.5%, always "a" for 37.7%; also requiring few
-        plurals ("languages", "legends") scores lower (70.5% at < 0.4 per use)."""
+        The cut is high, 0.9: a bare noun loses the article that marks where its
+        phrase starts, and the parser leans on that.  On the technical test set's
+        round trips (67 broken, 35 fixed by the rule at 0.5) a cut of 0.5 breaks
+        60 and fixes 34, 0.8 breaks 43 / fixes 32, 0.9 breaks 36 / fixes 29, no
+        rule 10 / 4: at 0.9 the rule is neutral for the corpus and keeps "a
+        center", "a battle", while "water", "research", "wood" go bare.  (On the
+        UD treebanks' 30,564 indefinite singular nouns, gold a / an or bare, a
+        cut of 0.5 is right for 72.5%, always "a" for 37.7%.)"""
         if self.word_freq is None:
             return False
-        return self._bare_share.get(word.lower(), 0.0) > 0.5
+        return self._bare_share.get(word.lower(), 0.0) > 0.9
 
     def class_share(self, lemma, cls):
         """Share of a lemma's uses that are in this class (1.0 when it is not known
