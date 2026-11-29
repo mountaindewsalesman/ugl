@@ -639,7 +639,10 @@ FIDELITY_FAMILIES = [
     ("One day, a dog barked.", lambda u, e: "one day" in e.lower() and "1 day" not in e),
     ("The next day, Tim went home.", lambda u, e: "the next day" in e and "at the next" not in e),
     # meaning adverbs are kept
-    ("The astronomers can only see the separation.", lambda u, e: "only see" in e),
+    # (kept, as a word whose first sense it is: "only" or "just", by use)
+    ("The astronomers can only see the separation.", lambda u, e: "only see" in e or "just see" in e),
+    # an adjective's count is of its adjective uses: "quality" is nearly always the noun
+    ("They are superior to others.", lambda u, e: "superior" in e and "quality" not in e),
     ("Sam had dirty toys too.", lambda u, e: "also" in e and "excessively" not in e),
     # a kinship word used as a name is that person
     ("Mom said hello.", lambda u, e: e.startswith("Mom ") and "'Mom'" in u),
@@ -694,3 +697,21 @@ def test_overlong_sentence_flagged_without_full_check():
     lines = U.encode_lines(s, roundtrip=False)
     assert time.time() - t < 30
     assert any("too long" in i for l in lines for i in l.issues)
+
+
+ROUNDTRIP_FAMILIES = [
+    # lists of three or more: a right-nested group said back as one English list
+    "The remaining three domes will have space for a cafeteria, a stage, a gym, a computer lab and administrative offices.",
+    "The period affected Alaska, British Columbia and California.",
+    "We ate apples, pears or plums.",
+]
+
+
+def test_roundtrip_families():
+    fails = []
+    for s in ROUNDTRIP_FAMILIES:
+        u = "\n".join(U.encode(s))
+        e = U.decode(u)
+        if "\n".join(U.encode(e)) != u:
+            fails.append(f"{s!r} -> {e!r}")
+    assert not fails, "\n".join(fails)

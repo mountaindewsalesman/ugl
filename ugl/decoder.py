@@ -569,7 +569,14 @@ class Decoder:
         if np.members:                                   # "John and Mary"
             word = "or" if h.idx == V["or"] else "and"
             quant = ctx.quant.pop(h.base, None) if h.base in ctx.quant else None
-            parts = [self.np(m, ctx, case if case != "poss" else "obj") for m in np.members]
+            # "A, B, C and D" is encoded as a right-nested chain (and A (and B (and C D))):
+            # said back as one list, not "A and B and C and D", which parses into
+            # other nestings
+            members = list(np.members)
+            while members[-1].members and members[-1].head.idx == h.idx and not members[-1].rels \
+                    and members[-1].poss is None and members[-1].head.mods == h.mods:
+                members[-1:] = members[-1].members
+            parts = [self.np(m, ctx, case if case != "poss" else "obj") for m in members]
             if np.rels or np.poss is not None:
                 # a group with its own modifiers says its determiner once ("a writer and
                 # political activist who ..."); a repeated one would split the group
@@ -578,7 +585,7 @@ class Decoder:
                     m = re.match(r"(the|an?|these|those|this|that) ", parts[k])
                     if lead and m and (m.group(1) == lead.group(1) or {m.group(1), lead.group(1)} <= {"a", "an"}):
                         parts[k] = parts[k][m.end():]
-            s = f" {word} ".join(parts)
+            s = f" {word} ".join(parts) if len(parts) == 2 else ", ".join(parts[:-1]) + f", {word} " + parts[-1]
             if quant in ("every", "all"):                # "all of (cats and dogs)" = both cats and dogs
                 s = ("both " if len(parts) == 2 and word == "and" else "all of ") + s
             elif quant:

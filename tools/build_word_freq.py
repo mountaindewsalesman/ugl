@@ -10,7 +10,15 @@ stories (the TinyStories text in data/raw) and general text (Wikipedia,
 FineWeb-Edu, news, Gutenberg, Simple Wikipedia).  Stored: lowercase word
 form -> uses per million words, for the 200,000 commonest forms.  Independent
 of the dictionary version (it is about English, not about UGL numbers).
+
+Word forms carry no class, so the file also stores, for lemmas used in more
+than one class, the share of each class (from data/counts.json.gz, the
+dictionary build's spaCy-tagged lemma counts): "quality" is an adjective in 2
+of 1,721 uses, so its count says nothing about it as an adjective.
+
+    python tools/build_word_freq.py --shares-only   # keep the counts, redo the shares
 """
+import argparse
 import glob
 import gzip
 import json
@@ -47,7 +55,36 @@ def count(paths, limit_words):
     return c
 
 
+COUNTS = os.path.join(ROOT, "data", "counts.json.gz")
+
+
+def class_shares(min_uses=5):
+    """lemma -> {class: share of its uses} for lemmas tagged in two or more of
+    n / v / a / r at least min_uses times in all."""
+    with gzip.open(COUNTS, "rt", encoding="utf-8") as f:
+        counts = json.load(f)
+    by = {}
+    for k, v in counts.items():
+        lemma, cls = k.split("\t")
+        if cls in ("n", "v", "a", "r"):
+            by.setdefault(lemma.lower(), Counter())[cls] += v
+    return {l: {c: round(v / sum(cs.values()), 4) for c, v in cs.items()}
+            for l, cs in by.items() if len(cs) > 1 and sum(cs.values()) >= min_uses}
+
+
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--shares-only", action="store_true", help="keep the word counts in the file; recompute class shares")
+    a = ap.parse_args()
+    if a.shares_only:
+        with gzip.open(OUT, "rt", encoding="utf-8") as f:
+            data = json.load(f)
+        data["class_share"] = class_shares()
+        data["about_class_share"] = "lemma -> {class: share of its uses} (data/counts.json.gz)"
+        with gzip.open(OUT, "wt", encoding="utf-8") as f:
+            json.dump(data, f)
+        print(f"wrote {OUT}: class shares for {len(data['class_share']):,} lemmas")
+        return
     stories = sorted(glob.glob(os.path.join(RAW, "tinystories*", "*.jsonl")))
     general = sorted(glob.glob(os.path.join(RAW, "dump-*.txt")) + glob.glob(os.path.join(RAW, "api-*.jsonl"))
                      + [p for s in ("fineweb-edu", "news", "gutenberg", "simplewiki")
@@ -61,7 +98,9 @@ def main():
     top = {w: round(f, 3) for w, f in per_million.most_common(200_000)}
     with gzip.open(OUT, "wt", encoding="utf-8") as f:
         json.dump({"about": "English word form -> uses per million words (half stories, half general text); "
-                            "tools/build_word_freq.py", "words": [sum(c.values()) for c in halves], "freq": top}, f)
+                            "tools/build_word_freq.py", "words": [sum(c.values()) for c in halves], "freq": top,
+                   "about_class_share": "lemma -> {class: share of its uses} (data/counts.json.gz)",
+                   "class_share": class_shares()}, f)
     print(f"wrote {OUT}: {len(top):,} forms from {sum(sum(c.values()) for c in halves):,} words")
 
 

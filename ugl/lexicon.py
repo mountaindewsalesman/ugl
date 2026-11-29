@@ -280,8 +280,18 @@ class Lexicon:
             self._word_freq = None
             if os.path.exists(path):
                 with gzip.open(path, "rt", encoding="utf-8") as f:
-                    self._word_freq = json.load(f)["freq"]
+                    data = json.load(f)
+                self._word_freq = data["freq"]
+                self._class_share = data.get("class_share", {})
         return self._word_freq
+
+    def class_share(self, lemma, cls):
+        """Share of a lemma's uses that are in this class (1.0 when it is not known
+        to be used in another class)."""
+        if self.word_freq is None:
+            return 1.0
+        shares = self._class_share.get(lemma.lower())
+        return 1.0 if shares is None else shares.get(cls, 0.0)
 
     @lru_cache(maxsize=None)
     def lemma_freq(self, lemma, cls):
@@ -301,7 +311,9 @@ class Lexicon:
             others = {l.lower() for l in getAllLemmas(f, upos=upos).get(upos, ())} - {lemma.lower()} if upos else set()
             if not others:
                 total += self.word_freq.get(f, 0.0)
-        return total
+        # word forms carry no class: "quality" is counted mostly as the noun, so as
+        # an adjective it gets only its adjective share
+        return total * self.class_share(lemma, cls)
 
     def is_person_token(self, token):
         """Does this concept token name a kind of person ("woman", "singer")?"""
