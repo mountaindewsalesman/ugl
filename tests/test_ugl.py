@@ -745,6 +745,15 @@ CLAUSE_FIDELITY = [
     ("It is possible that the pump failed.", "it is possible that the pump failed"),
     ("It is not clear whether the drug works.", "it is not clear whether the drug works"),
     ("It is necessary to clean the filter.", "cleaning the filter is necessary"),
+    # "not only X but also Y" is X and Y (no negation)
+    ("The device not only measures heat but also records it.", "the device measures heat"),
+    # a relative clause on a whole statement: "which" = that (statement)
+    ("The test failed, which means that the design is wrong.", "that means that the design is wrong"),
+    # "ago" goes with its amount of time
+    ("The plant closed four years ago.", "4 years ago"),
+    # reduced "as" / "than" clauses: the statement is what is shown / expected
+    ("As shown in the table, the error decreases.", "as shown in the table"),
+    ("The results were better than expected.", "better than expected"),
     # a causative takes its verb without "to"
     ("It may be useful to have servers handle the data.", "servers handle the data"),
 ]

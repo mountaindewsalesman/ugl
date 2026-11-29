@@ -245,6 +245,37 @@ def restructure(toks):
         k.kids.sort(key=lambda x: x.i)
     headline(toks)
     wh_clauses(toks)
+    not_only(toks)
+
+
+def not_only(toks):
+    """'not only X but (also) Y' is "both X and Y": the "not" negates "only", not
+    the clause.  Read as the preconjunction of an "and" (like "both"), so no
+    negation and no "only" are said:
+        The device not only measures heat but also records it
+          -> the device measures heat and also records it"""
+    for t in toks:
+        if t.lower != "not" or t.i + 1 >= len(toks):
+            continue
+        only = toks[t.i + 1]
+        if only.lower not in ("only", "just", "merely", "simply") or t.head < 0:
+            continue
+        head = toks[t.head] if only.head == t.head or only.head == t.i else None
+        if head is None:
+            continue
+        # the "but" of a conjunct after it (of the head, or of the head's head when
+        # "not only" sits on a noun: "not only heat but also light")
+        but = next((cc for c in head.dep("conj") + (toks[head.head].dep("conj") if head.head >= 0 else [])
+                    for cc in c.dep("cc") if cc.lower == "but" and cc.i > only.i), None)
+        if but is None:
+            continue
+        but.lower = "and"
+        for w in (t, only):
+            if w.head >= 0:
+                toks[w.head].kids.remove(w)
+            w.head, w.deprel = head.i, "cc"
+            head.kids.append(w)
+        head.kids.sort(key=lambda x: x.i)
 
 
 WH_ADVERBS = {"where", "when", "why", "how"}
@@ -458,6 +489,7 @@ class Analyzer:
             if t.deprel in ("dep", "orphan", "reparandum", "goeswith", "list"):
                 self.issues.append(f"'{t.form}' has no clear grammatical role ({t.deprel}); left out")
         self.relheads = {}                       # token index of a relative word -> its head entity
+        self.sentential = set()                  # "which" standing for a whole statement (sentential_which)
         self.lifted = set()                      # dependents that modify a whole coordination (entity())
         roots = [t for t in self.toks if t.head < 0]
         if not roots:
@@ -632,6 +664,11 @@ class Analyzer:
                 if not set(sub.mods) & set("pf"):          # a participle has no tense of its own
                     sub.mods += "".join(c for c in ev.mods if c in "pf")
                 ev.coord.append(("and", sub))
+            elif d in ("advcl", "acl:relcl", "acl") and self.sentential_which(k) is not None:
+                # "The test failed, which means that the design is wrong": "which"
+                # stands for the whole statement before it -> "..., and that means ..."
+                self.sentential.add(self.sentential_which(k).i)
+                ev.coord.append(("and", self.clause(k)))
             elif d == "advcl" and self.marker(k) == "so":
                 # "A so B": A (the main clause) causes B
                 ev.coord.append(("cause", self.clause(k, inherit_subj=ev.subj)))
@@ -702,6 +739,15 @@ class Analyzer:
         if w in TIME_NOUN_ADV and self.lex.senses(w, "n"):
             ev.rels.append(Rel("time", Entity("lex", w, pos=k.i)))
             return
+        if w == "ago" and k.dep("obl", "nmod", "obl:npmod"):
+            # "closed four years ago": the time is "four years ago", one phrase; "ago"
+            # is said with the amount of time, not as a separate adverb of the clause
+            for o in k.dep("obl", "nmod", "obl:npmod"):
+                r = self.rel_from_case(o)
+                r.rel = "time"
+                r.landmark.attrs.append(Attr("ago", "adj", "", k.i))
+                ev.rels.append(r)
+            return
         for o in k.dep("obl", "nmod", "obl:npmod"):     # "away [from the stock]"
             if not once_upon_a_time(k, o, own=True):
                 ev.rels.append(self.rel_from_case(o))
@@ -719,6 +765,15 @@ class Analyzer:
         # "only", "still", "even", "already", "also", "just", "then" carry meaning
         # ("can only see" is not "can see"): ordinary adverbs of the clause
         ev.manner.append(self.attr(k))
+
+    @staticmethod
+    def sentential_which(k):
+        """The "which" of a relative clause on a clause (not on a noun): "..., which
+        means that X", "..., which made it worse".  None when k is anything else."""
+        if k.dep("mark"):
+            return None
+        return next((c for c in k.kids if c.lower == "which" and c.deprel in ("nsubj", "nsubj:pass", "obj")
+                     and c.i < k.i), None)
 
     def asks(self, t):
         """Is wh-word t a question word?  In the main clause it is ("Where is the
@@ -857,7 +912,13 @@ class Analyzer:
         # the clause's understood subject is the main clause's surface subject
         # ("It was shown as extending": it extends)
         surface = main.obj if main.passive and main.obj is not None else main.subj
-        sub = self.clause(k, inherit_subj=surface)
+        if key in ("as", "than") and not finite and k.xpos == "VBN" and not k.dep("aux", "aux:pass"):
+            # "as shown in the table", "better than expected": what is shown or
+            # expected is the statement itself, not the main clause's subject (the
+            # error is not shown): as someone shows in the table
+            sub = self.clause(k)
+        else:
+            sub = self.clause(k, inherit_subj=surface)
         if key == "unless":
             sub.mods += "x"
         # "without paying" = with + not, as for the preposition ("without a word")
@@ -1082,6 +1143,8 @@ class Analyzer:
         w, pt = t.lower, t.f("PronType")
         person = t.f("Person")
         plural = t.f("Number") == "Plur"
+        if t.i in self.sentential:
+            return Entity("reserved", "n3", det="e", pos=t.i)   # "..., which means X": that means X
         if t.i in self.relheads:
             return refer(self.relheads[t.i])       # relative pronoun = its head noun
         if w in ("what", "who", "whom", "whatever", "whoever") and t.dep("acl:relcl"):

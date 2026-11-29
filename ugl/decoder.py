@@ -848,6 +848,13 @@ class Decoder:
         prep = negated(REL_WORD.get(r, name), m)       # "without paying"
         if r == V["against"] and "x" not in m and self.compares(self.core_of(c.b)):
             prep = "than"                              # "more effective than telling"
+        if r in (V["as"], V["against"]) and "x" not in m:
+            inner = self.relation_core(c.a)
+            if inner is not None and self.bare_someone(inner.subj) and inner.obj is None \
+                    and self.infinitival_body(c.a) and inner.verb.kind == "word" and inner.verb.idx not in RESERVED_VERBS:
+                # "as shown in the table", "better than expected": the statement is what
+                # someone shows / expects (a finite "as someone shows" reads as cause)
+                return f"{b} {prep} {self.participle(c.a, ctx)}"
         if r in SUBORDINATORS:                         # "after he left": a clause can follow
             if self.same_subject(c.a, c.b):
                 a = self.gerund(c.a, ctx)              # "after matriculating"
@@ -996,6 +1003,12 @@ class Decoder:
         core = self.relation_core(a)
         return core is not None and not core.verb.mods.replace("x", "")
 
+    def participle(self, a, ctx):
+        """'shown in the table': the past participle with what follows it."""
+        if isinstance(a, Wrap):
+            return f"{self.participle(a.body, ctx)} {self.relation(a, ctx)}"
+        return self.core(a, ctx, participle=True)
+
     def gerund(self, a, ctx):
         if isinstance(a, Logic) and a.rel.idx in COORD_VERBS:
             word = "or" if a.rel.idx == V["or"] else "and"
@@ -1086,6 +1099,10 @@ class Decoder:
 
     def relation(self, c, ctx):
         """A relation wrapper's own words: "to the school"."""
+        ago = [a for a in c.land.adjs if isinstance(a, Tok) and a.kind == "word" and self.lemma(a) == "ago"]
+        if c.rel.idx == V["time"] and ago and not c.rel.mods:
+            # "four years ago": no preposition, "ago" after the amount of time
+            return self.np(replace(c.land, adjs=[a for a in c.land.adjs if a not in ago]), ctx, "obj") + " ago"
         land = self.np(c.land, ctx, "obj")
         if c.rel.idx == V["time"] and not c.rel.mods and c.land.head.kind == "word" \
                 and self.lemma(c.land.head) in TIME_UNITS:
@@ -1098,12 +1115,12 @@ class Decoder:
                 return land
         return f"{self.preposition(c)} {land}"
 
-    def core(self, c, ctx, question=False, infinitive=False, gerund=False):
+    def core(self, c, ctx, question=False, infinitive=False, gerund=False, participle=False):
         v = c.verb
-        if gerund:
+        if gerund or participle:
             lemma = RESERVED_VERBS[v.idx][0] if v.kind == "word" and v.idx in RESERVED_VERBS else self.lemma(v)
             copula = v.kind == "word" and v.idx == V["be"]
-            parts = (["not"] if "x" in v.mods else []) + [inflect(lemma, "VBG")]
+            parts = (["not"] if "x" in v.mods else []) + [inflect(lemma, "VBN" if participle else "VBG")]
             parts += [self.mod_text(a, adverb=not copula) for a in c.advs]
             if c.obj is not None:
                 parts.append(self.np(c.obj, ctx, "obj"))
