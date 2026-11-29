@@ -779,6 +779,13 @@ def test_mass_nouns_are_said_bare():
 def test_decoder_passive():
     # someone <verb> X is the encoding of an agentless passive, and said as one
     assert DEC.decode(r"n4 v1424p n145s #2") == "2 men were kidnapped."
+    # not when the someone carries a quantifier: everyone / all people
+    assert "all people" in DEC.decode(r"n4 v9 n4 v266f n6542st \v9").lower()
+
+
+def test_time_adverb_before_a_complement():
+    # "now" at the end would attach to the complement's last verb ("to fly now")
+    assert DEC.decode(r"n6d v20 'Tom' v215 'Tom' v347 \v215 \v20").startswith("Now, Tom wants")
     # never for verbs without a passive, or someone as the relative word
     assert "has" in DEC.decode(r"n4 v2 n145s")
     assert "someone who" in DEC.decode(r"n4 v3 n4t v1424p n145s \v3 v1p a99").lower()

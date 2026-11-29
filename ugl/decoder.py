@@ -934,6 +934,8 @@ class Decoder:
             return False
         if "o" in v.mods or (ctx is not None and self.matches(c.subj, ctx.gap)):
             return False
+        if ctx is not None and c.subj.head.base in ctx.quant:
+            return False                # "everyone wears belts": the quantifier is said on the subject
         if self.lemma(v) in NO_PASSIVE:
             return False
         return c.obj is None or not (c.obj.head.base in ("n3", "n4") and "q" in c.obj.head.mods)
@@ -1036,6 +1038,11 @@ class Decoder:
                     return f"{word} {self.clause(c.body, ctx)}"
                 self._q = True
                 return f"{word} {self.clause(c.body, ctx, question=True)}"
+            inner = self.relation_core(c.body) or self.core_of(c.body)
+            if not question and ctx.gap is None and (isinstance(c.body, Logic) or (inner is not None and inner.comps)):
+                # "Now, she wants to learn to fly": at the end "now" would attach to
+                # the last verb of the complement ("... to fly now")
+                return f"{word}, {self.clause(c.body, ctx, question)}"
             return f"{self.clause(c.body, ctx, question)} {word}"
         if r == V["with"] and c.land.head.base == "n7" and c.land.adjs and not c.land.head.mods:
             advs = " ".join(self.mod_text(a, adverb=True) for a in c.land.adjs)
