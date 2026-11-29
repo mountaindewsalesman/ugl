@@ -16,7 +16,7 @@ Grammar (whitespace-separated tokens)
            | np-with-y    possessor (always last; its own mods follow it)
 """
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import List, Optional
 
 from .core import (PREFIX_TEXT, number_text, parse_literal, WORD_RE, RESERVED_NOUNS, RESERVED_VERBS, VERB_KIND, WRAPPER_VERBS,
@@ -29,6 +29,7 @@ except ImportError:  # pragma: no cover
 
 
 COORD_VERBS = {V["and"], V["or"]}          # these also coordinate noun phrases
+
 # verbs English has no passive of ("servers are had to handle X", "he was let go"
 # is an idiom): "someone has servers handle X" is said as it is
 NO_PASSIVE = {"have", "let"}
@@ -123,6 +124,9 @@ def parse_tok(s):
         _, cls, _, mods = parse_literal(s)
         return Tok(s, "unk", cls, 0, mods)
     raise ParseError(s)
+
+
+IT = NP(parse_tok("n3t"))
 
 
 class Parser:
@@ -382,6 +386,9 @@ SUBORDINATORS = {V["before"], V["after"], V["until"], V["since"]}
 
 
 # verbs that link a subject to a description: "felt sad", not "felt to be sad"
+# verbs whose object's action follows with no "to" ("have servers handle the data",
+# "let it cool", "made him leave", "saw her go"); "to" there reads as a purpose
+BARE_INFINITIVE = {"have", "let", "make", "see", "hear", "watch", "feel"}
 LINKING = {"feel", "look", "seem", "appear", "become", "remain", "stay", "sound", "smell", "taste",
            "get", "grow", "turn", "go", "prove", "keep"}
 
@@ -459,6 +466,8 @@ class Ctx:
         self.quant = {}      # base -> quant word (unused yet)
         self.gap = None      # base of relative-clause head
         self.gap_word = "that"
+        self.indirect = False  # the next clause is an indirect question ("whether X", "where X is")
+        self.located = False   # the next clause's place / time is a wh word: "where the key is", no "there is"
 
 
 class Decoder:
@@ -619,6 +628,15 @@ class Decoder:
             rq = ctx.quant.pop(h.base, None) if h.base in ctx.quant else None
             if rq:                                  # "many things", "all things"
                 word = ("all" if rq == "every" else rq) + " " + SPECIAL.get((h.base, "s"), word)
+            r0 = np.rels[0] if len(np.rels) == 1 else None
+            if h.raw == "n3t" and case != "poss" and not rq and isinstance(r0, Core) \
+                    and (self.matches(r0.subj, "n3") or self.matches(r0.obj, "n3")) \
+                    and not (np.adjs or np.comps or np.nums or np.members or np.poss is not None):
+                # a free relative: "what I want", "what happened" ("the thing that I
+                # want" reads back as the noun "thing"); how the encoder reads it too
+                sub = Ctx()
+                sub.gap, sub.gap_word = "n3", "what"
+                return self.clause(r0, sub)
             nums = [self.count_text(n) for n in np.nums]
             mods = [self.mod_text(a) for a in np.adjs] + [self.mod_text(c) for c in np.comps]
             if word.startswith(("the ", "all ", "many ", "most ", "few ")):   # "the tribal things"
@@ -632,7 +650,7 @@ class Decoder:
                 sub = Ctx()
                 sub.gap = h.base
                 sub.gap_word = "who" if h.base == "n4" else "that"
-                words.append(self.clause(r, sub))
+                words.append(self.np_clause(r, h.base, sub))
             s = " ".join(w for w in words if w)
             if case == "poss":
                 s += "'s"
@@ -697,7 +715,9 @@ class Decoder:
             det = "those" if plural else "that"
         elif "t" in h.mods:
             det = "the"
-        elif h.kind == "word" and not plural and not nums and not self.lex.is_proper(h.raw):
+        elif h.kind == "word" and not plural and not nums and not self.lex.is_proper(h.raw) \
+                and h.cls != "nv" and not self.lex.is_mass(noun):
+            # a mass noun or an -ing noun is said bare: "water", "research", "printing"
             first = (pre[0] if pre else noun)
             det = "an" if VOWEL.match(first) else "a"
         if np.poss is not None and not poss_said and not quant:
@@ -708,7 +728,7 @@ class Decoder:
             sub.gap = h.base
             person = h.kind == "name" or self.lex.is_proper(h.raw) or (h.kind == "word" and self.lex.is_person_token(h.raw))
             sub.gap_word = "who" if person else "that"
-            words.append(self.naming(r, h.base) or self.clause(r, sub))
+            words.append(self.naming(r, h.base) or self.np_clause(r, h.base, sub))
         s = " ".join(w for w in words if w)
         if case == "poss":
             s += "'" if s.endswith("s") and plural else "'s"
@@ -891,9 +911,17 @@ class Decoder:
         "questions that are designed to test memory", not "questions that someone
         designs for the questions to test memory".  Only a verb with an object;
         never when someone is the relative word itself ("someone who designs X")
-        or the object is a question word ("what is used" stays a question)."""
-        if not isinstance(c, Core) or c.obj is None or not self.bare_someone(c.subj):
+        or the object is a question word ("what is used" stays a question).
+        A verb with a "that" clause and no object is said "it was found that X"
+        (the encoding of "it was found that X" is someone found [X])."""
+        if not isinstance(c, Core) or not self.bare_someone(c.subj):
             return False
+        if c.obj is None:
+            # the clause must have its own subject: in "someone asked where to go"
+            # someone also goes, which "it was asked where to go" would lose
+            inner = self.core_of(c.comps[0]) if len(c.comps) == 1 and isinstance(c.comps[0], (Core, Wrap, Logic)) else None
+            if inner is None or self.infinitival(c.comps[0], c) or self.bare_someone(inner.subj):
+                return False
         v = c.verb
         if v.cls != "v" or v.kind not in ("word", "unk") or (v.kind == "word" and v.idx in RESERVED_VERBS):
             return False
@@ -901,11 +929,65 @@ class Decoder:
             return False
         if self.lemma(v) in NO_PASSIVE:
             return False
-        return not (c.obj.head.base in ("n3", "n4") and "q" in c.obj.head.mods)
+        return c.obj is None or not (c.obj.head.base in ("n3", "n4") and "q" in c.obj.head.mods)
 
     def surface_subj(self, c):
-        """The clause's subject as said: its object when said in the passive."""
-        return c.obj if self.passive(c) else c.subj
+        """The clause's subject as said: its object when said in the passive
+        ("it" for a passive with a clause: "it was found that X")."""
+        if not self.passive(c):
+            return c.subj
+        return c.obj if c.obj is not None else IT
+
+    def has_base(self, x, base):
+        """Does clause x mention base (a re-mention of a relative clause's head)
+        as a subject, object, landmark or in a clause below?"""
+        def said(np):                         # the noun itself, or as an owner ("whose")
+            return np is not None and (np.head.base == base or said(np.poss) or any(said(m) for m in np.members))
+        if isinstance(x, Bare):
+            return said(x.np)
+        if isinstance(x, Logic):
+            return self.has_base(x.a, base) or self.has_base(x.b, base)
+        if isinstance(x, Wrap):
+            return said(x.land) or self.has_base(x.body, base)
+        if isinstance(x, Core):
+            return said(x.subj) or said(x.obj) \
+                or any(self.has_base(k, base) for k in x.comps if not isinstance(k, Tok))
+        return False
+
+    def np_clause(self, r, base, sub):
+        """A clause after a noun: a relative clause re-mentions the noun ("the
+        city that we visited"); one that does not says what the noun is, "the
+        fact that X", "the question whether X"."""
+        # (a gapless clause after a noun is said without "that": UGL cannot tell
+        # "the fact (that) X" from "the way I see myself", whose gap UGL does not
+        # mark, and with "that" the second reads back as a relative "that")
+        if self.has_base(r, base) or not self.asks(r):
+            return self.clause(r, sub)
+        return self.content_clause(r, sub)
+
+    def extraposed(self, np):
+        """A clause standing as the subject: "the thing" with a content clause and
+        nothing else (how "it is possible that X", "it is necessary to clean the
+        filter" and "that X is possible" are encoded).  -> the clause, else None."""
+        if np is None or np.head.raw != "n3t" or len(np.rels) != 1 or np.adjs or np.comps or np.nums \
+                or np.members or np.poss is not None:
+            return None
+        r = np.rels[0]
+        return None if self.has_base(r, "n3") else r
+
+    def content_clause(self, r, ctx):
+        """A clause said as a subject or after a noun, without a gap: "whether the
+        drug works", "where the key is", "to clean the filter" (its subject the
+        generic someone, no tense), else "that the pump failed"."""
+        if self.asks(r):
+            ctx.indirect = True
+            s = self.clause(r, ctx)
+            ctx.indirect = False
+            return s
+        core = self.relation_core(r)
+        if core is not None and self.bare_someone(core.subj) and self.infinitival_body(r):
+            return self.infinitive(r, ctx)
+        return "that " + self.clause(r, ctx)
 
     def infinitival_body(self, a):
         """Can a be said without tense ("to set up X and inspire Y")?"""
@@ -936,6 +1018,9 @@ class Decoder:
         if key in ADVERBIAL:
             word = SPECIAL[key]
             if "q" in key[1]:
+                if ctx.indirect:                 # "I know where the key is": no inversion, no "?"
+                    ctx.indirect, ctx.located = False, True
+                    return f"{word} {self.clause(c.body, ctx)}"
                 self._q = True
                 return f"{word} {self.clause(c.body, ctx, question=True)}"
             return f"{self.clause(c.body, ctx, question)} {word}"
@@ -1033,19 +1118,32 @@ class Decoder:
                 parts.append(self.np(c.obj, ctx, "obj"))
             parts += [self.complement(x, c, ctx) for x in c.comps]
             return " ".join(p for p in parts if p)
-        q = question or "q" in v.mods
-        if "q" in v.mods:
+        indirect, ctx.indirect = ctx.indirect, False
+        located, ctx.located = ctx.located, False
+        q = question or ("q" in v.mods and not indirect)
+        if q:
             self._q = True
         passive = self.passive(c, ctx)
-        subject = c.obj if passive else c.subj
+        subject = self.surface_subj(c) if passive else c.subj
+        # a clause as the subject is said after the verb, with "it" before it:
+        # "it is possible that the pump failed", "it is necessary to clean the filter"
+        late_clause = None if self.matches(subject, ctx.gap) else self.extraposed(subject)
         subj_gap = self.matches(subject, ctx.gap)
         obj_gap = not passive and self.matches(c.obj, ctx.gap)
         obj_wh = not passive and c.obj is not None and c.obj.head.base in ("n3", "n4") and "q" in c.obj.head.mods
-        if obj_wh:
+        if obj_wh and not indirect:
             q = True
             self._q = True
         before, after = self.verb_group(v, subject, question=q and not subj_gap, passive=passive)
-        subj = "" if "o" in v.mods and subject.head.base == "n2" else self.np(subject, ctx, "subj")
+        gerund_subj = None
+        if late_clause is not None and not self.asks(late_clause):
+            inner = self.relation_core(late_clause)
+            if inner is not None and self.bare_someone(inner.subj) and self.infinitival_body(late_clause):
+                # no subject of its own: said first, as a gerund ("Showing can be
+                # more effective than telling", "Cleaning the filter is necessary")
+                gerund_subj, late_clause = self.gerund(late_clause, ctx), None
+        subj = "" if "o" in v.mods and subject.head.base == "n2" else \
+            gerund_subj or ("it" if late_clause is not None else self.np(subject, ctx, "subj"))
         if subj_gap:
             subj = ctx.gap_word
         copula = v.kind == "word" and v.idx == V["be"]
@@ -1064,8 +1162,10 @@ class Decoder:
         particles = [w for w in late if w in ("up", "down", "out", "off", "away", "back", "over", "in", "on")]
         late = [w for w in late if w not in particles]
         parts = before + [subj] + after + particles + [obj] + late + comps
-        if copula and not obj and not late and not comps and not particles and not subj_gap and not q \
-                and not obj_gap and subj and c.subj.head.base not in ("n1", "n2"):
+        if late_clause is not None:
+            parts.append(self.content_clause(late_clause, ctx))
+        elif copula and not obj and not late and not comps and not particles and not subj_gap and not q \
+                and not located and not obj_gap and subj and c.subj.head.base not in ("n1", "n2"):
             # "X v1" with nothing said about X is existence: "there was a family"
             # (which is how English "there was" is encoded)
             parts = before + ["there"] + after + [subj]
@@ -1074,6 +1174,8 @@ class Decoder:
             s = f"{ctx.gap_word} {s}"
         if obj_wh:
             s = f"{self.np(c.obj, ctx)} {s}"
+        elif indirect and "q" in v.mods:
+            s = f"whether {s}"                     # "asked whether the test changed anything"
         return s
 
     def infinitival(self, comp, main):
@@ -1118,11 +1220,49 @@ class Decoder:
         return isinstance(comp, Core) and comp.verb.kind == "word" and comp.verb.idx == V["be"] \
             and not comp.verb.mods          # "be happy", "be Tom", "be a doctor"
 
+    def asks(self, x):
+        """Is clause x a question (a question letter on its verb, or a question word
+        as its subject, object or relation landmark)?  As a complement it is an
+        indirect question."""
+        while isinstance(x, Wrap):
+            if "q" in x.land.head.mods:
+                return True
+            x = x.body
+        if not isinstance(x, Core):
+            return False
+        return "q" in x.verb.mods or any(np is not None and "q" in np.head.mods for np in (x.subj, x.obj))
+
+    def indirect_question(self, comp, main, ctx):
+        """'what to make of it', 'where to go', 'whether the test changed anything',
+        'where the key is', 'who left'."""
+        core = comp
+        while isinstance(core, Wrap) and "q" not in core.land.head.mods:
+            core = core.body
+        if self.infinitival(comp, main) or (isinstance(core, Wrap) and self.infinitival(core.body, main)):
+            if isinstance(core, Wrap):                       # "where to go"
+                key = (core.land.head.base, "".join(x for x in core.land.head.mods if x in "qde"))
+                if key in ADVERBIAL:
+                    return f"{SPECIAL[key]} {self.infinitive(core.body, ctx)}"
+            elif core.obj is not None and "q" in core.obj.head.mods:   # "what to make of it"
+                def without_obj(x):
+                    return replace(x, body=without_obj(x.body)) if isinstance(x, Wrap) else replace(x, obj=None)
+                return f"{self.np(core.obj, ctx, 'obj')} {self.infinitive(without_obj(comp), ctx)}"
+        ctx.indirect = True
+        s = self.clause(comp, ctx)
+        ctx.indirect = False
+        return s
+
     def complement(self, comp, main, ctx):
+        if self.asks(comp):
+            return self.indirect_question(comp, main, ctx)
         if self.infinitival(comp, main):
             if self.lemma(main.verb) in LINKING and self.linked_predicate(comp):
                 # "felt sad and angry", "becomes independent", "looked very nice":
                 # a linking verb takes the predicate itself, not "to be ..."
                 return re.sub(r"\b(?:to )?be ", "", self.infinitive(comp, ctx))
+            core = self.relation_core(comp) or self.core_of(comp)
+            if self.lemma(main.verb) in BARE_INFINITIVE and main.obj is not None and not self.passive(main) \
+                    and core is not None and core.subj.head.base == main.obj.head.base:
+                return self.infinitive(comp, ctx, to=False)     # "have servers handle the data"
             return self.infinitive(comp, ctx)
         return "that " + self.clause(comp, ctx)

@@ -283,7 +283,19 @@ class Lexicon:
                     data = json.load(f)
                 self._word_freq = data["freq"]
                 self._class_share = data.get("class_share", {})
+                self._bare_share = data.get("bare_share", {})
         return self._word_freq
+
+    def is_mass(self, word):
+        """Is this noun said without "a / an" when indefinite and singular ("water",
+        "research", "software"; not "house")?  Most of its uses in that frame are
+        bare (tools/build_countability.py); unknown words take the article.
+        On the UD treebanks' 30,564 indefinite singular nouns (gold a / an or
+        bare) this is right for 72.5%, always "a" for 37.7%; also requiring few
+        plurals ("languages", "legends") scores lower (70.5% at < 0.4 per use)."""
+        if self.word_freq is None:
+            return False
+        return self._bare_share.get(word.lower(), 0.0) > 0.5
 
     def class_share(self, lemma, cls):
         """Share of a lemma's uses that are in this class (1.0 when it is not known

@@ -244,6 +244,55 @@ def restructure(toks):
         k.kids.append(v)
         k.kids.sort(key=lambda x: x.i)
     headline(toks)
+    wh_clauses(toks)
+
+
+WH_ADVERBS = {"where", "when", "why", "how"}
+WH_ROLES = {"obj": "ccomp", "nsubj": "csubj", "ccomp": "ccomp", "xcomp": "ccomp"}
+
+
+def subtree_start(t):
+    return min([t.i] + [subtree_start(k) for k in t.kids])
+
+
+def wh_clauses(toks):
+    """A wh adverb and the clause right after it are one indirect question, in
+    the shape UD gives it (the clause is the complement, the wh word its adverb):
+        examines how the brain stores memories
+          how -obj-> examines, stores -advcl-> how        (the clause under "how")
+          how -obj-> know,     is -ccomp-> know           (the clause beside it)
+      -> stores / is -ccomp-> the verb,  how / where -advmod-> stores / is
+    Parsers often make the wh word the object, which reads as a thing called
+    "how" and leaves the clause hanging."""
+    for w in toks:
+        if w.lower not in WH_ADVERBS or w.deprel not in WH_ROLES or w.head < 0:
+            continue
+        head = toks[w.head]
+        clause = next((c for c in w.kids if c.deprel in ("advcl", "acl:relcl", "acl", "ccomp")
+                       and subtree_start(c) == w.i + 1), None)
+        if clause is None:
+            clause = next((c for c in head.kids if c is not w and c.deprel in ("ccomp", "advcl", "xcomp")
+                           and subtree_start(c) == w.i + 1), None)
+        if clause is None:
+            continue
+        # the clause takes the wh word's place under the verb
+        if clause in w.kids:
+            w.kids.remove(clause)
+            head.kids.append(clause)
+        else:
+            clause.kids.append(w)
+            head.kids.remove(w)
+        clause.head, clause.deprel = head.i, WH_ROLES[w.deprel]
+        for k in list(w.kids):                   # anything else on the wh word goes with it
+            k.head = clause.i
+            clause.kids.append(k)
+        w.kids = []
+        if w not in clause.kids:
+            clause.kids.append(w)
+            head.kids.remove(w)
+        w.head, w.deprel = clause.i, "advmod"
+        clause.kids.sort(key=lambda x: x.i)
+        head.kids.sort(key=lambda x: x.i)
 
 
 HEADLINE_LINKS = ("parataxis", "appos", "dep", "list")
@@ -414,7 +463,9 @@ class Analyzer:
         if not roots:
             return None
         ev = self.clause(roots[0])
-        if question and not self._has_wh(ev):
+        if question and not self.main_clause_wh():
+            # a yes / no question, also when a complement holds a wh word ("Do you
+            # know where the key is?")
             ev.mods += "q"
         return ev
 
@@ -452,6 +503,12 @@ class Analyzer:
         if fragment:
             ev.pred, ev.lemma = "exist", "be"
             ev.subj = self.entity(v)
+        elif nominal and cop is not None and v.lower in DEICTIC and DEICTIC[v.lower][1] == "q":
+            # "Where is the key?", "When is the meeting?": the wh word is the
+            # predicate, a place / time / way asked for: the key is at where?
+            tokn, mod, rel = DEICTIC[v.lower]
+            ev.pred, ev.lemma, ev.pos = "exist", "be", cop.i
+            ev.rels.append(Rel(rel, Entity("reserved", tokn + (mod if self.asks(v) else "t"))))
         elif nominal:
             ev.pred, ev.lemma, ev.pos = "be", "be", (cop.i if cop is not None else v.i)
             if v.upos in ("ADJ", "ADV") or (v.upos == "VERB" and cop is not None):
@@ -496,7 +553,7 @@ class Analyzer:
         if passive:
             if psubj is not None and psubj.deprel == "csubj:pass":
                 # "it was reported that X": someone reported [that X] (the clause is what was reported)
-                ev.comps.append(self.clause(psubj))
+                ev.comps.append(self.content_clause(psubj))
             else:
                 ev.obj = (self.entity(psubj) if psubj is not None
                           else refer(patient) if patient is not None
@@ -509,11 +566,11 @@ class Analyzer:
             if real is not None and real is not subj:
                 ev.subj = self.entity(real)
             elif clause is not None:             # "it will take me a while [to read it]": the clause is the subject
-                ev.subj = Entity("reserved", "n3", det="t", restrictors=[self.clause(clause)])
+                ev.subj = Entity("reserved", "n3", det="t", restrictors=[self.content_clause(clause)])
             else:
                 ev.subj = Entity("reserved", "n3", det="t")
         elif subj is not None and subj.deprel == "csubj":
-            ev.subj = Entity("reserved", "n3", det="t", restrictors=[self.clause(subj)])
+            ev.subj = Entity("reserved", "n3", det="t", restrictors=[self.content_clause(subj)])
         elif subj is not None:
             ev.subj = self.entity(subj)
         elif inherit_subj is not None:
@@ -638,8 +695,8 @@ class Analyzer:
             if k.head >= 0 and self.toks[k.head].deprel in ("advcl", "acl:relcl") and DEICTIC[w][1] == "q":
                 return                                 # subordinator ("when he left"), used by parent
             tokn, mod, rel = DEICTIC[w]
-            if mod == "q" and self.embedded(k):
-                mod = "t"                              # "I know where X" = the place at which X
+            if mod == "q" and not self.asks(k):
+                mod = "t"                              # "the city where X" = the place at which X
             ev.rels.append(Rel(rel, Entity("reserved", tokn + mod)))
             return
         if w in TIME_NOUN_ADV and self.lex.senses(w, "n"):
@@ -662,6 +719,37 @@ class Analyzer:
         # "only", "still", "even", "already", "also", "just", "then" carry meaning
         # ("can only see" is not "can see"): ordinary adverbs of the clause
         ev.manner.append(self.attr(k))
+
+    def asks(self, t):
+        """Is wh-word t a question word?  In the main clause it is ("Where is the
+        key?"), and in a complement clause too: "I know where the key is" and
+        "they asked what to do" hold an indirect question, which UGL keeps as a
+        question (n5q, n3q) inside the complement.  Not in a relative or adverbial
+        clause ("the house where I live", "when he left") and not at the head of a
+        free relative ("do what I want" = the thing that I want)."""
+        if t.dep("acl:relcl", "acl"):
+            return False
+        seen = set()
+        while t.head >= 0 and t.i not in seen:
+            seen.add(t.i)
+            if t.deprel in ("ccomp", "csubj", "csubj:pass", "xcomp"):
+                return True
+            if t.deprel in ("advcl", "acl", "acl:relcl"):
+                return False
+            t = self.toks[t.head]
+        return True
+
+    def main_clause_wh(self):
+        """A wh question word of the main clause itself (not of a complement)."""
+        for t in self.toks:
+            if t.lower in ("what", "who", "whom", "which", "where", "when", "why", "how") and self.asks(t):
+                k, seen = t, set()
+                while k.head >= 0 and k.i not in seen and k.deprel not in self.EMBEDDED:
+                    seen.add(k.i)
+                    k = self.toks[k.head]
+                if k.head < 0:
+                    return True
+        return False
 
     EMBEDDED = {"ccomp", "xcomp", "advcl", "acl", "acl:relcl", "csubj", "csubj:pass"}
 
@@ -781,7 +869,17 @@ class Analyzer:
             # committed to X": a predicate of the controller, with all its dependents
             ctrl = main.obj if main.obj is not None else main.subj
             return self.clause(k, inherit_subj=ctrl)
-        return self.clause(k)
+        return self.content_clause(k)
+
+    def content_clause(self, k):
+        """A clause that is a complement or a subject ("that X", "whether X", "to
+        do X").  "asked whether the test changed anything", "it is not clear
+        whether the drug works": an indirect yes / no question, the question
+        letter on the clause's verb (not "asked that ...")."""
+        sub = self.clause(k)
+        if any(m.lower in ("whether", "if") for m in k.dep("mark")) and "q" not in sub.mods:
+            sub.mods += "q"
+        return sub
 
     # =============================================================== nouns
     def participle_only(self, c):
@@ -986,6 +1084,10 @@ class Analyzer:
         plural = t.f("Number") == "Plur"
         if t.i in self.relheads:
             return refer(self.relheads[t.i])       # relative pronoun = its head noun
+        if w in ("what", "who", "whom", "whatever", "whoever") and t.dep("acl:relcl"):
+            # a free relative: "do what I want", "what he said was true" = the thing
+            # (the person) that ...; its relative clause is read by np_mods
+            return Entity("reserved", "n4" if w in ("who", "whom", "whoever") else "n3", det="t", pos=t.i)
         if pt == "Rel":
             e = Entity("pronoun", w, pos=t.i)      # free relative without a head
             e.person = 3
@@ -996,7 +1098,7 @@ class Analyzer:
             return Entity("reserved", "n2")
         if pt == "Int" or w in ("what", "who", "whom", "which"):
             tokn = "n4" if w in ("who", "whom") else "n3"
-            if self.embedded(t):                       # "do what I want" = the thing that I want
+            if not self.asks(t):                       # "do what I want" = the thing that I want
                 return Entity("reserved", tokn, det="t", pos=t.i)
             return Entity("reserved", tokn, question=True)
         if pt == "Dem" or w in ("this", "that", "these", "those"):
@@ -1104,7 +1206,7 @@ class Analyzer:
                 # content clause: "the fact that the company is overpriced".  It has its
                 # own subject and no gap; in UGL a "that" clause without a re-mention
                 # of the head says what the head is
-                e.restrictors.append(self.clause(c))
+                e.restrictors.append(self.content_clause(c))   # "the question whether X"
             elif d == "acl":
                 e.restrictors.append(self.participle(c, e))
                 e.restrictors[-1].aside = self.after_comma(c)

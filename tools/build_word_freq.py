@@ -96,11 +96,16 @@ def main():
         for w, k in c.items():
             per_million[w] += 0.5 * k * 1e6 / total
     top = {w: round(f, 3) for w, f in per_million.most_common(200_000)}
+    data = {"about": "English word form -> uses per million words (half stories, half general text); "
+                     "tools/build_word_freq.py", "words": [sum(c.values()) for c in halves], "freq": top,
+            "about_class_share": "lemma -> {class: share of its uses} (data/counts.json.gz)",
+            "class_share": class_shares()}
+    if os.path.exists(OUT):                  # tables other tools add to this file (build_countability.py)
+        with gzip.open(OUT, "rt", encoding="utf-8") as f:
+            old = json.load(f)
+        data.update({k: v for k, v in old.items() if k not in data})
     with gzip.open(OUT, "wt", encoding="utf-8") as f:
-        json.dump({"about": "English word form -> uses per million words (half stories, half general text); "
-                            "tools/build_word_freq.py", "words": [sum(c.values()) for c in halves], "freq": top,
-                   "about_class_share": "lemma -> {class: share of its uses} (data/counts.json.gz)",
-                   "class_share": class_shares()}, f)
+        json.dump(data, f)
     print(f"wrote {OUT}: {len(top):,} forms from {sum(sum(c.values()) for c in halves):,} words")
 
 

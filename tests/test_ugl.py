@@ -731,6 +731,42 @@ ROUNDTRIP_FAMILIES = [
 ]
 
 
+CLAUSE_FIDELITY = [
+    # an indirect question stays a question inside its complement
+    ("They asked whether the test changed anything.", "whether the test changed"),
+    ("Engineers asked if the bridge was safe.", "whether the bridge was safe"),
+    ("I know where the key is.", "where the key is"),
+    ("Nobody knows what to make of it.", "what to make of it"),
+    ("They explained why the test failed.", "why the test failed"),
+    ("Where is the key?", "where is the key"),
+    # a free relative is the thing / person that ...
+    ("Do what I want.", "what i want"),
+    # a clause as the subject: "it ... that X" with its own subject, a gerund without
+    ("It is possible that the pump failed.", "it is possible that the pump failed"),
+    ("It is not clear whether the drug works.", "it is not clear whether the drug works"),
+    ("It is necessary to clean the filter.", "cleaning the filter is necessary"),
+    # a causative takes its verb without "to"
+    ("It may be useful to have servers handle the data.", "servers handle the data"),
+]
+
+
+def test_clause_fidelity():
+    fails = []
+    for en, want in CLAUSE_FIDELITY:
+        u = "\n".join(U.encode(en))
+        e = U.decode(u)
+        if want not in e.lower() or "\n".join(U.encode(e)) != u:
+            fails.append(f"{en!r} -> {u!r} -> {e!r}")
+    assert not fails, "\n".join(fails)
+
+
+def test_mass_nouns_are_said_bare():
+    # "remove dust", "cut wood", but "a house"; an -ing noun is bare too
+    assert "remove dust" in U.decode("\n".join(U.encode("We use filters to remove dust from the air.")))
+    assert "cut wood" in U.decode("\n".join(U.encode("The tool is used to cut wood.")))
+    assert "a house" in U.decode("\n".join(U.encode("Tom built a house.")))
+
+
 def test_decoder_passive():
     # someone <verb> X is the encoding of an agentless passive, and said as one
     assert DEC.decode(r"n4 v1424p n145s #2") == "2 men were kidnapped."
