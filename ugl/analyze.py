@@ -1149,8 +1149,11 @@ class Analyzer:
             # one concept, one token: "thing" and "person" / "people" are the reserved
             # nouns n3 and n4 (the decoder says n3s "things", n4s "people"); "a people"
             # (a nation) stays the dictionary's word
-            e = Entity("reserved", "n4" if t.lower in ("person", "persons", "people") else "n3", pos=t.i,
-                       plural=t.lower in ("things", "persons", "people"))
+            person = t.lower in ("person", "persons", "people")
+            # (marked as said with the noun, which a pronoun can refer back to, unlike
+            # "someone" / "something": ugl/coref.py general())
+            e = Entity("reserved", "n4" if person else "n3", pos=t.i, plural=t.lower in ("things", "persons", "people"),
+                       is_person=person, animate=None if person else False)
             self.np_mods(t, e)
             return e
         e = Entity("lex", t.lemma, pos=t.i)

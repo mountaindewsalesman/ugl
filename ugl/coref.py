@@ -31,6 +31,20 @@ GENDER = {**dict.fromkeys(
     "baroness countess tsarina sultana mistress heroine".split(), "f")}
 
 
+def general(e):
+    """'n3' / 'n4' for a mention of the general thing / person nouns ("people",
+    "things", "someone", "something", "the person who ..."): a pronoun refers
+    back to them like to any noun.  Not this / that (n3d, n3e), "nothing",
+    questions, or an unresolved pronoun's stand-in (added as such in resolve)."""
+    # singular "someone" / "something" are not: they took he / it from the
+    # entity meant (GUM dev: he 87% -> 83%, it 49% -> 47%); the nouns "person" and
+    # "thing" are (the analyzer marks them: is_person / animate False)
+    if e.kind == "reserved" and e.lemma in ("n3", "n4") and not e.question and e.det not in ("d", "e") \
+            and not e.neg and (e.plural or e.is_person or e.animate is False):
+        return e.lemma
+    return None
+
+
 def gender_of(e):
     """m / f / None: from the noun itself, or learned from an earlier he / she."""
     if e.gender is None and e.kind == "lex":
@@ -122,7 +136,7 @@ def resolve(events, unresolved=None, topic=None):
                     # next "they", which must not jump to "the rifles"
                     seen.append((ph, role, sno, True))
                 fallback(e)
-        elif e.kind in ("lex", "name", "coord") and e.ref is None:
+        elif (e.kind in ("lex", "name", "coord") or general(e)) and e.ref is None:
             seen.append((e, role, sno, False))
     return events
 
@@ -154,18 +168,18 @@ def pick(p, role, sno, csubj, seen, topic=None):
         topic = None
     if w in PERSONAL:     # a name may be a person unless the dictionary knows it is not (Paris)
         g = "m" if w in MALE_PRONOUNS else "f"
-        ok = lambda e: ((e.kind == "name" and e.animate is not False) or e.is_person) \
+        ok = lambda e: ((e.kind == "name" and e.animate is not False) or e.is_person or general(e) == "n4") \
             and not e.plural and e.kind != "coord" and gender_of(e) in (None, g)
     elif w in NEUTER:
         # a thing, or a name not known to be a person ("ACPeds ... it speaks for
         # the profession"): a person's name is known from the dictionary, or from
         # a he / she that referred to it earlier
-        ok = lambda e: not e.plural and ((e.kind == "lex" and not e.is_person) or (
+        ok = lambda e: not e.plural and ((e.kind == "lex" and not e.is_person) or general(e) == "n3" or (
             e.kind == "name" and e.animate is not True and e.gender is None))
     elif w in PLURAL or w in QUANTIFIER:
         # a group of things or people; not a number ("in 2011 the couple ... they"
         # is not the years)
-        ok = lambda e: (e.plural and e.kind in ("lex", "name")) or (
+        ok = lambda e: (e.plural and (e.kind in ("lex", "name") or general(e))) or (
             e.kind == "coord" and all(m.kind not in ("num", "reserved") for m in e.members))
     else:
         return None
