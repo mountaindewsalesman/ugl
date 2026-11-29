@@ -783,6 +783,15 @@ def test_decoder_passive():
     assert "all people" in DEC.decode(r"n4 v9 n4 v266f n6542st \v9").lower()
 
 
+def test_conjuncts_share_negation_and_passive():
+    # "may not be published or broadcast": not A and not B, both of the material
+    ls = U.encode("This material may not be published, broadcast, rewritten or redistributed.")
+    assert len(ls) == 4 and all("x" in l.split()[1] and "n1156" in l for l in ls), ls
+    # a conjunct with its own tense keeps its own polarity
+    assert "danced" in U.decode("\n".join(U.encode("Mary did not sing but danced.")))
+    assert "not dance" not in U.decode("\n".join(U.encode("Mary did not sing but danced.")))
+
+
 def test_time_adverb_before_a_complement():
     # "now" at the end would attach to the complement's last verb ("to fly now")
     assert DEC.decode(r"n6d v20 'Tom' v215 'Tom' v347 \v215 \v20").startswith("Now, Tom wants")

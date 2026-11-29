@@ -679,11 +679,23 @@ class Analyzer:
         # ---- coordination
         for k in v.dep("conj"):
             if k.upos in ("VERB", "AUX", "ADJ") or k.dep("nsubj", "nsubj:pass", "cop"):
-                sub = self.clause(k, inherit_subj=ev.subj)
-                if not k.dep("aux", "aux:pass", "cop") and k.xpos not in ("VBD", "VBZ", "VBP") \
-                        and not set(sub.mods) & set("pfhcmu"):
+                shared = not k.dep("aux", "aux:pass", "cop", "nsubj", "nsubj:pass") and k.xpos not in ("VBD", "VBZ", "VBP")
+                if shared and ev.passive and k.xpos == "VBN" and ev.obj is not None:
+                    # "may not be published, broadcast or rewritten": the conjuncts are
+                    # passive too, of the same patient (the material is broadcast)
+                    sub = self.clause(k, patient=ev.obj)
+                else:
+                    sub = self.clause(k, inherit_subj=ev.subj)
+                link = self.link(k)
+                if shared and not set(sub.mods) & set("pfhcmu"):
                     sub.mods += "".join(c for c in ev.mods if c in "pfhcmu")
-                ev.coord.append((self.link(k), sub))
+                if shared and "x" in ev.mods and "x" not in sub.mods:
+                    # the conjuncts share the negation ("may not be published or
+                    # broadcast"); not (A or B) is not A and not B
+                    sub.mods += "x"
+                    if link == "or":
+                        link = "and"
+                ev.coord.append((link, sub))
         for k in v.dep("parataxis"):
             # a loosely attached clause or phrase is its own statement; a verbless
             # one ("..., a lesson I learned") is a fragment: there is such a thing
