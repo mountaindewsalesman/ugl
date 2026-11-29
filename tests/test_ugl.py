@@ -737,6 +737,7 @@ CLAUSE_FIDELITY = [
     ("Engineers asked if the bridge was safe.", "whether the bridge was safe"),
     ("I know where the key is.", "where the key is"),
     ("Nobody knows what to make of it.", "what to make of it"),
+    ("Kelly is not sure what to make of the sight.", "not sure what to make of the sight"),
     ("They explained why the test failed.", "why the test failed"),
     ("Where is the key?", "where is the key"),
     # a free relative is the thing / person that ...

@@ -1021,6 +1021,7 @@ class Decoder:
 
     def wrap(self, c, ctx, question=False):
         r = c.rel.idx
+        indirect = ctx.indirect          # (the clause below clears it once it has used it)
         if VERB_KIND.get(r) == "quant":
             ctx.quant[c.land.head.base] = QUANT_WORD[r]
             return self.clause(c.body, ctx, question)
@@ -1066,7 +1067,7 @@ class Decoder:
         # anything said after the verb a final phrase could attach to: the object
         # (not in a passive, where it is the subject), or a complement clause
         after = isinstance(core, Core) and ((core.obj is not None and not obj_gap and not passive) or core.comps)
-        if after and not question:
+        if after and not question and not indirect:     # (an indirect question starts with its wh word)
             # "Simon read his book on the bank": a final phrase could attach to the
             # object, or to the last verb of a complement clause ("announced that X
             # produces Y in May"); in front it can only modify the clause, as in UGL
@@ -1262,7 +1263,10 @@ class Decoder:
         core = comp
         while isinstance(core, Wrap) and "q" not in core.land.head.mods:
             core = core.body
-        if self.infinitival(comp, main) or (isinstance(core, Wrap) and self.infinitival(core.body, main)):
+        bottom = self.relation_core(core.body) if isinstance(core, Wrap) else core
+        untensed = self.infinitival(comp, main) or (isinstance(core, Wrap) and self.infinitival(core.body, main)) \
+            or (isinstance(bottom, Core) and self.bare_someone(bottom.subj) and not bottom.verb.mods.replace("x", ""))
+        if untensed:      # "what to make of the sight": the subject is the main one's, or anyone's
             if isinstance(core, Wrap):                       # "where to go"
                 key = (core.land.head.base, "".join(x for x in core.land.head.mods if x in "qde"))
                 if key in ADVERBIAL:
