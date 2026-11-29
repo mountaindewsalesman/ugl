@@ -757,6 +757,15 @@ CLAUSE_FIDELITY = [
     # reduced "as" / "than" clauses: the statement is what is shown / expected
     ("As shown in the table, the error decreases.", "as shown in the table"),
     ("The results were better than expected.", "better than expected"),
+    # "so ADJ that X": the predicate causes X (the clause was dropped)
+    ("The water was so hot that the glass cracked.", "the glass cracked because"),
+    # "rather than X" / "instead of X" = and not X
+    ("Mary repaired the pump rather than replacing it.", "did not replace"),
+    ("Instead of waiting, the team tested the model.", "did not wait"),
+    # "whether or not X, Y" = Y if X or not X
+    ("Whether or not the pump fails, the test will run.", "or the pump does not fail"),
+    # "in order for X to Y" is a purpose
+    ("In order for the system to work, the cable must be connected.", "so that the system works"),
     # a causative takes its verb without "to"
     ("It may be useful to have servers handle the data.", "servers handle the data"),
 ]
@@ -767,7 +776,9 @@ def test_clause_fidelity():
     for en, want in CLAUSE_FIDELITY:
         u = "\n".join(U.encode(en))
         e = U.decode(u)
-        if want not in e.lower() or "\n".join(U.encode(e)) != u:
+        # the corpus filter's own comparison (a word whose senses include the
+        # original concept is the same reading)
+        if want not in e.lower() or not U.same_reading(u.split("\n"), U.encode(e)):
             fails.append(f"{en!r} -> {u!r} -> {e!r}")
     assert not fails, "\n".join(fails)
 

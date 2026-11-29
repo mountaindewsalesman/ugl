@@ -74,7 +74,8 @@ SUBORD = {"because": "cause", "since": "cause", "as": "cause", "if": "if",
           "unless": "if", "when": "time", "whenever": "time", "once": "after", "while": "during",
           "before": "before", "after": "after", "until": "until", "till": "until",
           "although": "but", "though": "but", "whereas": "but", "even though": "but",
-          "so that": "for", "in order to": "for", "to": "for", "that": "for", "where": "at",
+          "so that": "for", "in order to": "for", "in order for": "for", "in order that": "for",
+          "so as to": "for", "to": "for", "that": "for", "where": "at",
           "wherever": "at", "like": "like", "as if": "like", "than": "against", "whether": "if"}
 CC = {"and": "and", "or": "or", "but": "but", "nor": "or", "yet": "but", "&": "and", "plus": "and",
       "so": "cause"}                 # "A, so B": A causes B  (logic(cause, A, B))
@@ -678,6 +679,31 @@ class Analyzer:
                 if not set(sub.mods) & set("pf"):          # a participle has no tense of its own
                     sub.mods += "".join(c for c in ev.mods if c in "pf")
                 ev.coord.append(("and", sub))
+            elif d == "advcl" and self.marker(k) in ("instead of", "rather than"):
+                # "Instead of waiting, the team tested it" = the team tested it and did
+                # not wait (the relation table has no "instead"; except is not it)
+                sub = self.clause(k, inherit_subj=ev.subj)
+                if "x" not in sub.mods:
+                    sub.mods += "x"
+                if not set(sub.mods) & set("pfhcmu"):        # "waiting" has no tense: the main one's
+                    sub.mods += "".join(c for c in ev.mods if c in "pfhcmu")
+                ev.coord.append(("and", sub))
+            elif d == "advcl" and self.marker(k).startswith("whether"):
+                # "Whether or not it rains, the test will run": Y if X or not X (Y in
+                # any case), not "if it rains" alone; "whether X or Y, Z" is Z if X or Y
+                sub = self.clause(k)
+                if not any(link == "or" for link, _ in sub.coord):
+                    neg = self.clause(k)
+                    neg.mods = neg.mods.replace("x", "") if "x" in neg.mods else neg.mods + "x"
+                    neg.coord = []
+                    sub.coord.append(("or", neg))
+                ev.rels.append(Rel("if", sub))
+            elif d in ("acl", "ccomp", "advcl") and v.upos in ("ADJ", "ADV") \
+                    and any(a.lower == "so" for a in v.dep("advmod")) \
+                    and any(m.lower == "that" for m in k.dep("mark")) and k.dep("nsubj", "nsubj:pass", "expl"):
+                # "The water was so hot that the glass cracked": it was very hot, and
+                # that caused the cracking ("A, so B"); the clause was dropped
+                ev.coord.append(("cause", self.clause(k)))
             elif d in ("advcl", "acl:relcl", "acl") and self.sentential_which(k) is not None:
                 # "The test failed, which means that the design is wrong": "which"
                 # stands for the whole statement before it -> "..., and that means ..."
@@ -701,6 +727,9 @@ class Analyzer:
                 else:
                     sub = self.clause(k, inherit_subj=ev.subj)
                 link = self.link(k)
+                if any(c.lower in ("rather", "instead") for c in k.dep("cc")) and "x" not in sub.mods:
+                    # "repaired the pump rather than replacing it": and did not replace it
+                    sub.mods += "x"
                 if shared and not set(sub.mods) & set("pfhcmu"):
                     sub.mods += "".join(c for c in ev.mods if c in "pfhcmu")
                 if shared and "x" in ev.mods and "x" not in sub.mods:
@@ -920,6 +949,10 @@ class Analyzer:
         for m in marks:
             words.append(m.lower)
             words += [f.lower for f in m.dep("fixed")]
+        if len(words) > 1 and words[-1] == "to":
+            # "in order for the system to work": the infinitive's "to" is no part
+            # of the subordinator ("in order for")
+            words = words[:-1]
         if not words:
             wh = next((a for a in k.dep("advmod") if a.lower in ("when", "where", "while", "whenever")), None)
             if wh is not None:
