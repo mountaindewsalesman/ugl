@@ -99,8 +99,12 @@ class Serializer:
             head = [e.lemma]
         else:
             toks = self.word(e.lemma, "v" if e.cls == "nv" else "n", mods, pos=e.pos, only=e.senses)
-            if e.cls == "nv" and toks[0].startswith("v"):
+            if e.cls == "nv" and WORD.match(toks[0]) and toks[0].startswith("v"):
                 toks[0] = "nv" + toks[0][1:]
+            elif e.cls == "nv" and toks[0].startswith("v?"):
+                # a verb outside the dictionary used as a noun is a noun literal:
+                # n?'singing' (there is no nv? token)
+                toks[0] = "n" + toks[0][1:]
             head = toks
             e.head = toks[0]
             e.spelling = list(toks[1:])

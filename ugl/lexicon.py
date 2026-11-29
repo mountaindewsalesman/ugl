@@ -246,6 +246,18 @@ class Lexicon:
             best = max(plain, key=lambda x: (x[0], -len(x[1]), x[1]))[1]
         return None if best == mine else best
 
+    @lru_cache(maxsize=None)
+    def noun_for(self, idx):
+        """The noun that says verb concept idx used as a noun (nv), when the
+        dictionary has one: the noun "use" (and "usage") is the concept of the verb
+        use, nv100, so nv100 is said "use", not "using" (which reads back as the
+        noun "using", another concept).  None when no noun means it first."""
+        cands = self._first_sense_owners().get(("n", f"nv{int(idx)}"), [])
+        plain = [lemma for _, lemma in cands if lemma.isalpha()]
+        if not plain:
+            return None
+        return max(plain, key=lambda w: (self.lemma_freq(w, "n") if self.word_freq is not None else 0, -len(w)))
+
     def compound_word(self, head, adjs):
         """The one English word for a noun the dictionary spells as a head plus
         modifiers (girl = woman + young, puppy = dog + young, from its gloss), when

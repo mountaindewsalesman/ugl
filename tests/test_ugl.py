@@ -770,6 +770,14 @@ def test_clause_fidelity():
     assert not fails, "\n".join(fails)
 
 
+def test_verb_concept_nouns_are_said_as_their_noun():
+    # the noun "use" is the verb concept use (nv100): said "use", not "using"
+    e = U.decode("\n".join(U.encode("They made little use of the fort.")))
+    assert "use of the fort" in e and "using" not in e, e
+    # a verb outside the dictionary used as a noun is a noun literal (no nv? token)
+    assert DEC.decode("n?'singing' v1 a99")
+
+
 def test_mass_nouns_are_said_bare():
     # "remove dust", "cut wood", but "a house"; an -ing noun is bare too
     assert "remove dust" in U.decode("\n".join(U.encode("We use filters to remove dust from the air.")))

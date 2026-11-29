@@ -673,7 +673,12 @@ class Decoder:
                         keep.append(a)
                 adjs = keep
         plural = "s" in h.mods
-        if h.kind == "word" and h.cls == "nv":
+        gerund = h.kind == "word" and h.cls == "nv" and self.lex.noun_for(h.idx) is None
+        if h.kind == "word" and h.cls == "nv" and not gerund:
+            noun = self.lex.noun_for(h.idx)             # "the use of X", not "the using of X"
+            if plural:
+                noun = inflect(noun, "NNS")
+        elif gerund:
             noun = inflect(noun, "VBG")
         elif plural and (h.kind == "word" or (h.kind == "unk" and h.cls == "n")):
             noun = inflect(noun, "NNS")                  # also words outside the dictionary
@@ -716,7 +721,7 @@ class Decoder:
         elif "t" in h.mods:
             det = "the"
         elif h.kind == "word" and not plural and not nums and not self.lex.is_proper(h.raw) \
-                and h.cls != "nv" and not self.lex.is_mass(noun):
+                and not gerund and not self.lex.is_mass(noun):
             # a mass noun or an -ing noun is said bare: "water", "research", "printing"
             first = (pre[0] if pre else noun)
             det = "an" if VOWEL.match(first) else "a"
