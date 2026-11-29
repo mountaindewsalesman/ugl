@@ -7,6 +7,7 @@ unless noted.
 
     fineweb-edu    educational web pages (explanations, how-tos, lessons)   ODC-By
     simplewiki     Simple English Wikipedia (short, plain sentences)       CC BY-SA
+    wikipedia      English Wikipedia (encyclopedic, technical)             CC BY-SA
     gutenberg      public-domain books (narrative, dialogue, older style)  public domain
     news           CC-News articles (reporting, quotes, present tense)     CC-News terms (research)
     dialogue       OpenAssistant oasst1 messages (questions, answers,      Apache-2.0
@@ -70,29 +71,39 @@ def parquet_rows(path, columns, need, row_group=0):
                 return
 
 
-def fineweb(n, offset, rng):
-    for r in parquet_rows("HuggingFaceFW/fineweb-edu/sample/10BT/000_00000.parquet", ["text", "url"], n, offset):
+def fineweb(n, offset, rng, part=0):
+    """part: which of the sample's 14 files (about 730k documents each)."""
+    for r in parquet_rows(f"HuggingFaceFW/fineweb-edu/sample/10BT/{part:03d}_00000.parquet", ["text", "url"], n, offset):
         yield None, r["text"]
 
 
-def simplewiki(n, offset, rng):
+def prose_lines(text):
+    """Drop section headings and list/table residue: keep lines that end like sentences."""
+    return "\n".join(l for l in text.split("\n") if re.search(r"[.!?]\"?$", l.strip()))
+
+
+def simplewiki(n, offset, rng, part=0):
     for r in parquet_rows("wikimedia/wikipedia/20231101.simple/train-00000-of-00001.parquet", ["title", "text"], n, offset):
-        # drop section headings and list/table residue: keep lines that end like sentences
-        text = "\n".join(l for l in r["text"].split("\n") if re.search(r"[.!?]\"?$", l.strip()))
-        yield r["title"], text
+        yield r["title"], prose_lines(r["text"])
 
 
-def gutenberg(n, offset, rng):
+def wikipedia(n, offset, rng, part=0):
+    """English Wikipedia; part: which of the dump's 41 files (about 156k articles each)."""
+    for r in parquet_rows(f"wikimedia/wikipedia/20231101.en/train-{part:05d}-of-00041.parquet", ["title", "text"], n, offset):
+        yield r["title"], prose_lines(r["text"])
+
+
+def gutenberg(n, offset, rng, part=0):
     for r in parquet_rows("manu/project_gutenberg/data/en-00000-of-00052-7cda8f63c262acf8.parquet", ["text"], n, offset):
         yield None, gutenberg_excerpt(r["text"], rng)
 
 
-def news(n, offset, rng):
+def news(n, offset, rng, part=0):
     for r in parquet_rows("vblagoje/cc_news/plain_text/train-00000-of-00005.parquet", ["title", "text"], n, offset):
         yield r["title"], r["text"]
 
 
-def dialogue(n, offset, rng):
+def dialogue(n, offset, rng, part=0):
     rows = (r for r in parquet_rows("OpenAssistant/oasst1/data/train-00000-of-00001-b42a775f407cee45.parquet",
                                     ["text", "lang", "role"], 10 ** 9, offset) if r["lang"] == "en")
     for i, r in enumerate(rows):
@@ -104,7 +115,7 @@ def dialogue(n, offset, rng):
         yield None, text
 
 
-def tinystories(n, offset, rng, split="valid"):
+def tinystories(n, offset, rng, part=0, split="valid"):
     """Stories n from story `offset` on.  split "valid" (~27k stories, 20 MB) or
     "train" (~2.7M stories, 2.2 GB): the file is read as a stream, never whole."""
     from huggingface_hub import hf_hub_download
@@ -123,11 +134,11 @@ def tinystories(n, offset, rng, split="valid"):
             buf = []
 
 
-def tinystories_train(n, offset, rng):
+def tinystories_train(n, offset, rng, part=0):
     return tinystories(n, offset, rng, split="train")
 
 
-SOURCES = {"fineweb-edu": fineweb, "simplewiki": simplewiki, "gutenberg": gutenberg,
+SOURCES = {"fineweb-edu": fineweb, "simplewiki": simplewiki, "wikipedia": wikipedia, "gutenberg": gutenberg,
            "news": news, "dialogue": dialogue, "tinystories": tinystories,
            "tinystories-train": tinystories_train}
 
@@ -138,6 +149,8 @@ def main():
     ap.add_argument("--docs", type=int, default=300, help="documents per source")
     ap.add_argument("--offset", type=int, default=0,
                     help="row group (parquet) or document index (text) to start at: a later offset gives fresh text")
+    ap.add_argument("--part", type=int, default=0,
+                    help="which file of a multi-file dataset (fineweb-edu, wikipedia); file names then carry it")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--shards", type=int, default=1,
                     help="write this many consecutive files of --docs documents each, in one pass")
@@ -147,10 +160,11 @@ def main():
             sys.exit("unknown source %r; choose from %s" % (name, ", ".join(SOURCES)))
         rng = random.Random(a.seed)
         os.makedirs(os.path.join(OUT, name), exist_ok=True)
-        docs = SOURCES[name](a.docs * a.shards, a.offset, rng)
+        docs = SOURCES[name](a.docs * a.shards, a.offset, rng, part=a.part)
         for shard in range(a.shards):
             start = a.offset + shard * a.docs
-            path = os.path.join(OUT, name, "%s-%04d.jsonl" % (name, start))
+            stem = name if not a.part else "%s-p%02d" % (name, a.part)
+            path = os.path.join(OUT, name, "%s-%04d.jsonl" % (stem, start))
             k = 0
             with open(path, "w", encoding="utf-8") as out:
                 for title, text in docs:
