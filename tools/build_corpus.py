@@ -14,15 +14,23 @@ Writes:
                           sentence ends a run, so no passage jumps over a gap)
 and prints how many sentences were kept and why the others were rejected.
 
-Defaults (measured with tools/calibrate_parser.py on the EWT test set): the
-ELECTRA-base parser reads the text, the shipped small parser reads it again,
-and a sentence needs every word >= 0.6 head confidence (only where the
-runner-up head would change the UGL) and both parsers to agree wherever it
-changes the UGL.  Words not in the dictionary are allowed (kept as literals).
-Why 0.6 and not 0.8, and why unknown words pass: hand grading of 181 sentences
-from 7 sources (data/review/grades-2026-11-25.jsonl) found sentences
-flagged only for a 60-80%-sure head (70% usable) or only for an unknown word
-(71%) as good as the fully clean ones (60%); below 60% sure, 54%.
+Defaults: the ELECTRA-base parser reads the text, and a sentence needs every
+word >= 0.9 head confidence (only where the runner-up head would change the
+UGL).  Words not in the dictionary are allowed (kept as literals).
+Why 0.9 and one parser (2026-11-29, tools/calibrate_parser.py; share of
+sentences kept / share of kept ones with a wrong head):
+                     0.6 + two parsers agree    0.9, one parser
+  EWT dev            63.7% / 8.2%               72.2% / 8.8%
+  GUM technical      51.5% / 16.8%              51.3% / 10.4%
+    (academic bio news textbook whow)
+  GUM fiction        40.0% / 17.6%              43.5% / 8.1%
+and on the technical set data/bench/tech.jsonl the build kept 20.9% instead
+of 16.8%, with 84.4% of kept sentences faithful instead of 80.1%
+(tools/fidelity_report.py).  The second parser (--second-parser) disagrees
+most where it is weakest (technical text), so it mostly threw good sentences
+away.  Earlier (0.6 + agreement): hand grading of 181 sentences
+(data/review/grades-2026-11-25.jsonl) found 60-80%-sure sentences about as
+usable as clean ones when both parsers agreed.
 
 Two ways to decide (see ugl.encoder.Encoder.encode_lines for the issues):
 
@@ -167,13 +175,14 @@ def main():
     ap.add_argument("files", nargs="+")
     ap.add_argument("--out", default="corpus")
     ap.add_argument("--max-sents", type=int, default=None)
-    ap.add_argument("--min-confidence", type=float, default=0.6,
+    ap.add_argument("--min-confidence", type=float, default=0.9,
                     help="calibrated head probability every word needs (see tools/calibrate_parser.py)")
     ap.add_argument("--parser", default=BASE if os.path.exists(BASE) else None,
                     help="parser weights (default: the larger corpus parser when built, else the shipped one)")
-    ap.add_argument("--second-parser", default=DEFAULT_PATH,
-                    help="another parser's weights: sentences where the two give different UGL are rejected")
-    ap.add_argument("--single-parser", action="store_true", help="skip the two-parser agreement check")
+    ap.add_argument("--second-parser", default=None,
+                    help="another parser's weights (e.g. the shipped one): sentences where the two give "
+                         "different UGL are rejected.  Off by default (see above)")
+    ap.add_argument("--single-parser", action="store_true", help="skip the two-parser agreement check (the default)")
     ap.add_argument("--no-roundtrip", action="store_true", help="skip the encode-decode-encode check")
     ap.add_argument("--allow", nargs="*", default=["unknown word"],
                     help="issue kinds to tolerate (default: 'unknown word'; pass --allow alone for none)")
