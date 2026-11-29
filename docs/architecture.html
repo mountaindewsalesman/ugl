@@ -108,10 +108,66 @@ footer { color: var(--muted); font-size: .85rem; }
 </section>
 
 <section id="next" class="version">
-  <div class="vhead"><h2>In progress · after v0.4.0</h2><span class="tag">corpus v3</span></div>
-  <p><b>Now (2026-11-26):</b> rebuilding the corpus (<span class="mono">data/build/corpus-v3</span>) with every v0.4.0 fix and the meaning check as a filter, then training both story models again on it and comparing sentence by sentence. Next families: "where is X", do / make, "from that day on", interjections; and a way to catch wrong-referent pronouns, which the meaning check cannot see.</p>
+  <div class="vhead"><h2>In progress · after v0.4.0</h2><span class="tag">corpus v3</span><span class="tag">technical text</span></div>
+  <p><b>Now (2026-11-29): complex clauses on technical text.</b> Corpus v3 (46.6M words) is built and both story models were retrained on the same 44.1M words: English 3.214, UGL 3.346 bits per English word (+4.1%). As before, UGL wins on sentences without pronouns and loses more with each pronoun; passages that start at their story's beginning show the same gap (+3.8%), so the cost is real. Technical text keeps far fewer sentences than stories, and complex clauses were the bottleneck. On a fixed set of 200 technical documents (FineWeb-Edu, Simple Wikipedia, news) this round worked through clause types one family at a time. A test set of 83 sentences in 12 clause families checks each family, alongside the round-trip report on the documents.</p>
+  <p>The encoder now runs as layers. Each layer turns one shape into one meaning, so the next layer has less to handle:</p>
+  <div class="chart"><pre class="mermaid">
+flowchart LR
+  A[English text] --> P[Parser<br>ELECTRA-base<br>0.9 confidence]
+  P --> N[Tree normalization<br>one shape per meaning:<br>wh clauses, not only,<br>intensive reflexives]
+  N --> AN[Analyzer<br>clauses to events:<br>indirect questions, free relatives,<br>purpose, as / than, so ... that,<br>rather than, whether or not]
+  AN --> CO[Coreference<br>salience summed<br>over mentions]
+  CO --> SI[Simplify<br>and / asides<br>into lines]
+  SI --> SE[Serializer<br>UGL]
+  SE --> DE[Decoder<br>passives, so that,<br>indirect questions,<br>it ... that, mass nouns]
+  DE --> RT{Round trip:<br>same reading?}
+  RT -- yes --> MC{Meaning check}
+  MC -- yes --> K[(Corpus)]
+  RT -- no --> X[Rejected]
+  MC -- no --> X
+  classDef neural fill:#efe6fd,stroke:#7a3fd0,color:#2a1250,stroke-width:2px
+  classDef rules fill:#fbeedd,stroke:#b5650b,color:#4a2a04,stroke-width:2px
+  classDef algo fill:#e2f5f1,stroke:#0f7f6e,color:#073b33,stroke-width:2px
+  classDef data fill:#eceff3,stroke:#5a6577,color:#1c2430,stroke-width:2px
+  class P neural
+  class N,AN,SI,SE rules
+  class CO,DE,RT,MC algo
+  class A,K,X data
+</pre></div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Step</th><th>Kind</th><th>What it does now</th><th>Example</th></tr></thead>
+    <tbody>
+      <tr><td>Tree normalization (<span class="mono">restructure()</span> in <span class="mono">ugl/analyze.py</span>)</td><td class="kind rules">Rules</td><td>Rewrites parser shapes into the one shape the analyzer reads: semi-modals, date headings, a wh word made the object of the verb with its clause hanging under it, "not only X but also Y", intensive reflexives</td><td>"examines how the brain stores memories": the clause is the complement and "how" its adverb (it was a thing called "how"). "The war itself" no longer becomes "the war's war"</td></tr>
+      <tr><td>Indirect questions and free relatives</td><td class="kind rules">Rules</td><td>A wh word in a complement clause stays a question word (<code>n5q</code>, <code>n3q</code>), and "whether" / "if" put <code>q</code> on the verb. A wh word that heads its own relative clause is "the thing / person that"</td><td>"asked whether the test changed anything" (was "asked that …"). "I know where the key is" (was "the key is at the place"). "Do what I want" (the clause was dropped)</td></tr>
+      <tr><td>Clause relations</td><td class="kind rules">Rules</td><td>Each construction maps to the relation it means:<ul class="tight"><li>"…, which means X" → "and that means X"</li><li>"so hot that X" → cause</li><li>"rather than" / "instead of" → and not</li><li>"whether or not X, Y" → if X or not X</li><li>"in order for X to Y" → purpose</li><li>"as shown", "than expected": the statement is what is shown</li><li>"four years ago": "ago" goes with its time phrase</li><li>Conjuncts share the head's negation (not A or B = not A and not B) and passive</li></ul></td><td>"may not be published, broadcast or rewritten": three negated passives of the material (it said "may be broadcast")</td></tr>
+      <tr><td>Coreference (<span class="mono">ugl/coref.py</span>)</td><td class="kind algo">Algorithm</td><td>Lappin &amp; Leass salience. Each mention scores for its role, the score decays by 0.3 per sentence, and an entity's mentions and pronouns add up. Bonuses for the same role and for a known matching gender. A name can be "it"; a number can't be "they". Scored against GUM's hand-annotated coreference (<span class="mono">tools/eval_coref.py</span>)</td><td>"ACPeds … it speaks for the profession": ACPeds, not "organization"</td></tr>
+      <tr><td>Decoder: clause shapes</td><td class="kind algo">Algorithm</td><td>Each English form is the exact inverse of the encoder:<ul class="tight"><li>"someone &lt;verb&gt; X" → passive</li><li>a "to" clause takes the main clause's subject as said</li><li>a purpose with its own subject → "so that"</li><li>a subject clause → "it … that X", or a gerund when it has no subject of its own</li><li>an indirect question starts with its wh word, with no inversion</li><li>now / then go first when a complement follows</li></ul></td><td>"the questions that are designed to test memory" (was "that someone designs for the questions to test"). "It is possible that the pump failed" (was "The thing the pump failed is possible")</td></tr>
+      <tr><td>Decoder: words</td><td class="kind algo">Algorithm</td><td>A noun that is almost always bare loses its article. The share of bare uses comes from raw text (<span class="mono">tools/build_countability.py</span>), with a cut that is neutral for the round trip. A verb concept used as a noun is said with its noun. The people / these people / those people</td><td>"cut wood", "made little use of the fort" (was "a using"), "the people" (was "the person")</td></tr>
+    </tbody>
+  </table></div>
+  <h3>What changed, and why</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Change</th><th>Why</th><th>Effect</th></tr></thead>
+    <tbody>
+      <tr><td>Clause families, one at a time, each with regression tests (86 tests)</td><td>Complex clauses were the bottleneck on technical text</td><td>Clause test set: 24 of 33 stable at the start; 78 of 83 now, after adding more families. Most fixes were to sentences that had been <b>stable but wrong</b> (whether → that, an invented negation in "not only", "rather than" flipped, "a few" → "few", a sentential "which" read as "when"). The round trip cannot catch these, because the error repeats.</td></tr>
+      <tr><td>Round trip on the 200 technical documents (<span class="mono">tools/roundtrip_report.py</span>, <span class="mono">roundtrip_families.py</span>, <span class="mono">roundtrip_diff.py</span>)</td><td>Find the largest families, and see each change's newly broken and fixed sentences before keeping it</td><td>Corpus keep rate on the 200 documents: 16.8% at the start of the technical work → 20.9% (lists, word shares by class, one parser at 0.9) → 22.7% now. Unstable round trips among parser-sure sentences: 38.7% → 35.9%. The largest group left is word choice (a third), then noun-phrase attachment, then whole-clause mismatches. The parser being unsure (41% of sentences) is now the largest single limit</td></tr>
+      <tr><td>Coreference salience</td><td>Pronouns are where UGL loses to English</td><td>GUM dev, gold trees: 56.9% → 63.3% of pronouns find their antecedent (it 39% → 48%, he 78% → 87%). Train: 53.5% → 57.5%</td></tr>
+      <tr><td>Articles on mass nouns</td><td>"a water", "a research", "an energy" read badly</td><td>On UD gold, article choice is right for 72.5% at a 0.5 cut (always "a": 37.7%). But bare nouns lose the article that marks where a phrase starts: at 0.5 the rule broke 60 round trips and fixed 34. It ships at 0.9, where it breaks and fixes the same number, and counts only after prepositions with few idioms ("in town", "in crisis" made nouns look bare)</td></tr>
+      <tr><td>One concept, one token</td><td>"thing" / "people" collided with the reserved nouns; nv concepts read back as other nouns; "many" was two encodings</td><td>"thing", "person", "people" are the reserved n3 / n4. "many / most / few" are always the quantifier. "a few" is "several"</td></tr>
+      <tr><td>Meaning check on kept sentences (<span class="mono">tools/fidelity_report.py --reencode</span>)</td><td>Make sure the fixes did not trade one error for another</td><td>About the same: on the sentences the old code kept, old 91.5% / new 89.8% faithful; on the ones the new code keeps, old 90.0% / new 92.1%. The check counts content words, so it cannot see most of this round's fixes (whether, not, few)</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note"><h3>Known gaps</h3><ul class="tight">
+    <li>"too heavy to lift": whether the object or the subject is missing depends on the verb, which the dictionary does not record. It stays flagged and rejected</li>
+    <li>"the more you practice, the better you get"; "up to 50%"</li>
+    <li>The parser reads "questions designed to test" and "questions that are designed to test" differently (purpose vs complement)</li>
+    <li>Word choice: compass adjectives (upper → high, south-western → West Saxon); book titles taken for people by he / she</li>
+    <li>The meaning check is blind to function-word meaning; a check on negation and question letters would catch the stable-but-wrong families directly</li>
+  </ul></div>
+  <p><b>Next:</b> a large FineWeb-Edu + Wikipedia download, a technical corpus built from it, and an English / UGL model pair trained on the same number of words.</p>
+  <p><b>Earlier (2026-11-26):</b> rebuilding the corpus (<span class="mono">data/build/corpus-v3</span>) with every v0.4.0 fix and the meaning check as a filter, then training both story models again on it and comparing sentence by sentence. Next families: "where is X", do / make, "from that day on", interjections; and a way to catch wrong-referent pronouns, which the meaning check cannot see.</p>
   <p><b>Earlier (2026-11-25):</b> building the paired corpus with the rule-based filter from six more sources besides Wikipedia (FineWeb-Edu, Simple English Wikipedia, Gutenberg, CC-News, OpenAssistant, TinyStories; <span class="mono">scripts/fetch_sources.py</span>). A hand review of 181 sentences found that 40% of fully clean sentences still had stable errors no filter can see; five of those families are fixed (without-clauses, "over" + time, "than", date headings, names with "of"), and the confidence threshold is down to 0.6 with unknown words allowed, which the grading showed cost nothing. The playground encodes ~12× faster (precomputed sense-gloss table) and shows a progress bar.</p>
-  <p>The large parser finished and now builds the corpus (v0.3.2, below). The aim is to keep every sentence the parser is sure of: today the pipeline keeps about half of them on unseen Wikipedia text. The rest fail the round trip mostly where the decoder's English is ambiguous, or where a sentence uses a construction the analyzer does not handle yet. Next: keep fixing those families against <span class="mono">tools/roundtrip_report.py</span>, checked on held-out text and on hand-annotated trees (<span class="mono">tools/filter_value.py</span>), then build the paired UGL / English corpus for the two-model experiment.</p>
+  <h3>Parser and grader plan (from v0.3.2)</h3>
   <p>The plan as it stood during training:</p>
   <div class="chart"><pre class="mermaid">
 flowchart LR
